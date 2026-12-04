@@ -1,7 +1,11 @@
 (ns aoc-clj-elf.core-test
   (:require [clojure.test :refer [deftest is testing]]
             [babashka.fs :as fs]
+            [clojure.edn :as edn]
+            [clojure.string :as str]
             [aoc-clj-elf.api :as api]
+            [aoc-clj-elf.core :as core]
+            [aoc-clj-elf.init :as init]
             [aoc-clj-elf.util :as util])
   (:import [java.time ZonedDateTime]))
 
@@ -70,3 +74,42 @@
 (deftest fetch-error-message-test
   (is (re-find #"expired" (api/fetch-error-message {:status 400} 2026 1)))
   (is (re-find #"not available" (api/fetch-error-message {:status 404} 2026 1))))
+
+(deftest version-matches-project-test
+  (is (str/includes? (slurp "project.clj")
+                     (str "io.github.jjcomer/aoc-clj-elf \"" init/version "\""))))
+
+(deftest init-test
+  (testing "empty directory"
+    (fs/with-temp-dir [dir {}]
+      (is (= ["Created bb.edn" "Created .gitignore" "Created src/"] (init/init! dir)))
+      (let [bb-edn (edn/read-string (slurp (str (fs/path dir "bb.edn"))))]
+        (is (= ["src"] (:paths bb-edn)))
+        (is (= {:mvn/version init/version} (get-in bb-edn [:deps 'io.github.jjcomer/aoc-clj-elf])))
+        (is (contains? (:tasks bb-edn) 'aoc)))
+      (is (str/includes? (slurp (str (fs/path dir ".gitignore"))) "auth.edn"))
+      (testing "running again changes nothing"
+        (is (= ["bb.edn already uses aoc-clj-elf"] (init/init! dir))))))
+
+  (testing "existing files are kept; missing .gitignore entries are appended"
+    (fs/with-temp-dir [dir {}]
+      (spit (str (fs/path dir "bb.edn")) "{:paths [\"lib\"]}")
+      (spit (str (fs/path dir ".gitignore")) "target\nauth.edn")
+      (fs/create-dirs (fs/path dir "src"))
+      (let [results (init/init! dir)]
+        (is (= 2 (count results)))
+        (is (re-find #"already exists" (first results)))
+        (is (= "Added AoC entries to .gitignore" (second results))))
+      (is (= "{:paths [\"lib\"]}" (slurp (str (fs/path dir "bb.edn")))))
+      (let [lines (str/split-lines (slurp (str (fs/path dir ".gitignore"))))]
+        (is (= ["target" "auth.edn"] (take 2 lines)))
+        (is (= 1 (count (filter #{"auth.edn"} lines))))
+        (is (some #{"input/"} lines))))))
+
+(deftest main-dispatch-test
+  (testing "help lists every command"
+    (let [out (with-out-str (core/-main "help"))]
+      (doseq [[cmd] core/commands]
+        (is (str/includes? out cmd)))))
+  (testing "command help is passed through"
+    (is (str/includes? (with-out-str (core/-main "auth" ":help")) "--session"))))
