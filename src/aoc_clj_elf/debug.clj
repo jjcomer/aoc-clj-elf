@@ -20,10 +20,44 @@
          :enabled? (boolean debug)
          :pretty? (not (false? pretty))))
 
+(def ^:private max-string-length
+  "Strings longer than this are cut short, so `(dbg input)` doesn't print the whole input"
+  1000)
+
+(def ^:private too-deep
+  "Stands in for collections nested deeper than :print-level, as `prn` does"
+  (symbol "#"))
+
+(defn- shorten
+  "A copy of `value` cut down to the print limits, for printing only.
+  `pprint` ignores `*print-level*` (and recurses forever on values that nest
+  forever), so depth is cut here. Each collection keeps one item more than
+  `print-length` so the printer still shows `...` where items were dropped."
+  [value print-length print-level]
+  (letfn [(cut [v depth]
+            (cond
+              (and (string? v) (> (count v) max-string-length))
+              (str (subs v 0 max-string-length) "... (" (count v) " chars)")
+
+              (not (coll? v)) v
+              (>= depth print-level) too-deep
+
+              :else
+              (let [items (map #(cut % (inc depth)) (take (inc print-length) v))]
+                (cond
+                  (map-entry? v) (vec items)
+                  (record? v) (into {} items)
+                  ;; `empty` keeps sorted/ordered map and set types (and so their order)
+                  (or (map? v) (set? v)) (into (empty v) items)
+                  (vector? v) (vec items)
+                  :else items))))]
+    (cut value 0)))
+
 (defn print-debug
   "Prints `label` (dimmed) and `value` using the current settings"
   [label value]
-  (let [{:keys [pretty? print-length print-level]} @settings]
+  (let [{:keys [pretty? print-length print-level]} @settings
+        value (shorten value print-length print-level)]
     (binding [*print-length* print-length
               *print-level* print-level]
       (if pretty?

@@ -59,3 +59,29 @@
 (deftest configure-sets-flags
   (is (= [false true] ((juxt :enabled? :pretty?) (debug/configure! {}))))
   (is (= [true false] ((juxt :enabled? :pretty?) (debug/configure! {:debug true :pretty false})))))
+
+(deftest pretty-mode-respects-depth-limit
+  (reset! debug/settings (assoc @debug/settings :pretty? true :print-level 2))
+  (let [out (strip (with-out-str (debug/print-debug "[x] v =>" [[[[1]]]])))]
+    (is (not (str/includes? out "1")))
+    (is (str/includes? out "#"))))
+
+(deftest infinitely-nested-value-does-not-throw
+  (let [nest (fn nest [] (lazy-seq (cons (nest) nil)))
+        out (strip (with-out-str (debug/print-debug "[x] v =>" (nest))))]
+    (is (str/includes? out "#"))))
+
+(deftest long-strings-are-shortened
+  (let [out (strip (with-out-str (debug/print-debug "[x] v =>" (apply str (repeat 3000 "x")))))]
+    (is (< (count out) 1200))
+    (is (str/includes? out "3000 chars"))))
+
+(deftest dbg-still-returns-the-full-value
+  (let [s (apply str (repeat 3000 "x"))]
+    (with-out-str (is (= s (dbg s))))))
+
+(deftest shortening-keeps-sorted-order
+  (reset! debug/settings (assoc @debug/settings :pretty? false))
+  (let [m (into (sorted-map) (map vector (range 20) (range 20)))
+        out (strip (with-out-str (debug/print-debug "[x] v =>" m)))]
+    (is (str/includes? out "{0 0, 1 1, 2 2, 3 3, 4 4, 5 5, 6 6, 7 7, 8 8, 9 9, 10 10"))))

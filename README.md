@@ -207,7 +207,7 @@ $ bb aoc solve --debug
 * Without `--debug`, every `dbg` is removed when your solution is loaded, so it costs nothing and you can leave them in
 * `--debug` also works with `bb aoc test`
 * Values are pretty-printed; add `--no-pretty` to print each one on a single line
-* Long collections are cut off after 100 items and 10 levels deep
+* Long collections are cut off after 100 items and 10 levels deep, and strings after 1000 characters (only the printout is shortened; `dbg` still returns the full value)
 * When `--debug` is on, printing time is included in the reported timings
 * In a REPL, `dbg` is on by default
 
