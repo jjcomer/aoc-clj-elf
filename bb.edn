@@ -1,0 +1,9 @@
+{:paths ["src" "resources"]
+ :deps {io.github.paintparty/bling {:mvn/version "0.8.8"}}
+ :tasks {test {:doc "Run the library's tests"
+               :extra-paths ["test"]
+               :requires ([clojure.test :as t]
+                          [aoc-clj-elf.core-test])
+               :task (let [{:keys [fail error]} (t/run-tests 'aoc-clj-elf.core-test)]
+                       (when (pos? (+ fail error))
+                         (System/exit 1)))}}}

@@ -1,0 +1,6 @@
+{:paths ["src" "resources"]
+ :deps {org.clojure/clojure {:mvn/version "1.12.3"}
+        io.github.paintparty/bling {:mvn/version "0.8.8"}
+        org.babashka/cli {:mvn/version "0.8.66"}
+        org.babashka/http-client {:mvn/version "0.4.23"}
+        babashka/fs {:mvn/version "0.5.27"}}}
