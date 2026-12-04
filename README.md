@@ -35,7 +35,7 @@ For other installation instructions see the [official docs](https://github.com/b
 In an empty folder, run:
 
 ```shell
-$ bb -Sdeps '{:deps {io.github.jjcomer/aoc-clj-elf {:mvn/version "0.3.0"}}}' -m aoc-clj-elf.core init
+$ bb -Sdeps '{:deps {io.github.jjcomer/aoc-clj-elf {:mvn/version "0.4.0"}}}' -m aoc-clj-elf.core init
 ```
 
 This creates:
@@ -48,7 +48,7 @@ Running it in an existing folder is safe: existing files are left alone, and any
 
 ```clojure
 {:paths ["src"]
- :deps {io.github.jjcomer/aoc-clj-elf {:mvn/version "0.3.0"}}
+ :deps {io.github.jjcomer/aoc-clj-elf {:mvn/version "0.4.0"}}
  :tasks {aoc {:doc "Advent of Code helper. Try: bb aoc help"
               :requires ([aoc-clj-elf.core :as aoc])
               :task (apply aoc/-main *command-line-args*)}}}
@@ -182,6 +182,37 @@ When you are ready to run your solution, the framework is ready to help with the
 $ bb aoc solve --year <YEAR> --day <DAY>
 ```
 
+### Debugging
+
+Wrap any expression in `dbg` to print it and its value. `dbg` returns the value unchanged, so it can go anywhere, including in the middle of a `->` or `->>` pipeline:
+
+```clojure
+(defn generator [input]
+  (->> (str/split-lines input)
+       (map parse-line)
+       dbg
+       (filter valid?)))
+```
+
+Debug output is only shown when you ask for it:
+
+```shell
+$ bb aoc solve --debug
+[src/y2026/d4.clj:8] (map parse-line (str/split-lines input)) =>
+({:id 1, :size 3}
+ {:id 2, :size 5})
+...
+```
+
+* Without `--debug`, every `dbg` is removed when your solution is loaded, so it costs nothing and you can leave them in
+* `--debug` also works with `bb aoc test`
+* Values are pretty-printed; add `--no-pretty` to print each one on a single line
+* Long collections are cut off after 100 items and 10 levels deep
+* When `--debug` is on, printing time is included in the reported timings
+* In a REPL, `dbg` is on by default
+
+New solution files already require `dbg`. For solutions created before 0.4.0, add `[aoc-clj-elf.debug :refer [dbg]]` to the `ns` form's `:require`.
+
 ### Adding Dependencies
 
 If your solutions need any additional dependencies you can add them to the `:deps` map within the `bb.edn`. They will be pulled automatically on the next run.
@@ -211,6 +242,12 @@ To change the generated solution files, put a `solution.template` file in the ro
 Run the library's tests with `bb test`.
 
 ## Changelog
+
+### 0.4.0
+* New `dbg` macro for debugging solutions, enabled with `bb aoc solve --debug` / `bb aoc test --debug`. Without `--debug` the calls are removed when the solution loads, so they cost nothing
+* `--no-pretty` prints debug values on one line
+* New solution files require `dbg`
+* Options can be written either way and mixed: `bb aoc solve :day 4 --debug` now keeps `--debug` (previously options in the second style were silently ignored)
 
 ### 0.3.0
 * New `init` command sets up a project (`bb.edn`, `.gitignore`, `src/`) in one step
