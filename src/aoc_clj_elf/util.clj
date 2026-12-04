@@ -6,6 +6,11 @@
 
 (def first-year 2015)
 
+(def ^:dynamic *cmd*
+  "How the user runs commands, used in hints like \"run `bb new`\". `-main` binds
+  this to \"bb aoc\"; projects with one bb task per command use plain \"bb\"."
+  "bb")
+
 (defn now
   "The current time in the AoC timezone (America/New_York)"
   []

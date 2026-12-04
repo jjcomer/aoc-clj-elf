@@ -22,8 +22,8 @@
     (if (some #(io/resource (str "y" year "/d" day %)) [".clj" ".cljc" ".bb"])
       (do (require solution-ns)
           solution-ns)
-      (println (format "No solution found for year %s day %s. Create one with `bb new :year %s :day %s`"
-                       year day year day)))))
+      (println (format "No solution found for year %s day %s. Create one with `%s new :year %s :day %s`"
+                       year day util/*cmd* year day)))))
 
 (defn- resolve-solution-fn
   [solution-ns fn-name]

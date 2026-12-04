@@ -32,51 +32,44 @@ For other installation instructions see the [official docs](https://github.com/b
 
 ### Setup your Repo
 
-Create a new empty repo and include a `bb.edn` file in the root. Add the following to your `bb.edn` file:
+In an empty folder, run:
+
+```shell
+$ bb -Sdeps '{:deps {io.github.jjcomer/aoc-clj-elf {:mvn/version "0.3.0"}}}' -m aoc-clj-elf.core init
+```
+
+This creates:
+
+* `bb.edn` with the library as a dependency and a single `aoc` task
+* `.gitignore` covering `auth.edn` (your session token) and `input/` (AoC asks that puzzle inputs not be shared publicly)
+* `src/` for your solutions
+
+Running it in an existing folder is safe: existing files are left alone, and any missing `.gitignore` entries are appended. If you would rather set things up by hand, the generated `bb.edn` is:
 
 ```clojure
 {:paths ["src"]
- :deps {io.github.jjcomer/aoc-clj-elf {:mvn/version "0.2.0"}}
- :tasks {:requires ([babashka.fs :as fs]
-                    [aoc-clj-elf.core :as aoc])
-         -input-dir "input"
-         -input {:depends [-input-dir]
-                 :task (fs/create-dirs -input-dir)}
-         -auth-file "auth.edn"
-         get {:doc "Fetches a specific input (defaults to today)"
-              :depends [-auth-file -input]
-              :task (aoc/get-input-task -auth-file -input *command-line-args*)}
-         new {:doc "Creates a skeleton solution for a specific day"
-              :task (aoc/gen-new-task *command-line-args*)}
-         solve {:doc "Executes the solution against the input"
-                :depends [-auth-file -input]
-                :task (aoc/solve-task -input -auth-file *command-line-args*)}
-         test {:doc "Tests the solution against a sample"
-               :task (aoc/run-tests-task *command-line-args*)}
-         auth {:doc "Set the auth for the Advent of Code API"
-               :depends [-auth-file]
-               :task (aoc/store-auth-task -auth-file *command-line-args*)}}}
+ :deps {io.github.jjcomer/aoc-clj-elf {:mvn/version "0.3.0"}}
+ :tasks {aoc {:doc "Advent of Code helper. Try: bb aoc help"
+              :requires ([aoc-clj-elf.core :as aoc])
+              :task (apply aoc/-main *command-line-args*)}}}
 ```
 
-This will setup all the needed commands! If you would like to add in more dependencies to use in your solutions, add your dependencies to the `:deps`.
+Every command then runs through that one task, for example `bb aoc solve`. Run `bb aoc help` to list the commands. New commands arrive with library upgrades, with no changes to `bb.edn` needed. If you would like more dependencies for your solutions, add them to `:deps`.
 
-You will also want a `.gitignore` containing at least:
+You can also skip the task and run `bb -m aoc-clj-elf.core <command>`.
 
-```
-auth.edn
-input
-```
+#### Upgrading from 0.2.x
 
-`auth.edn` holds your session token, and AoC asks that puzzle inputs not be shared publicly.
+Your existing `bb.edn` with one task per command (`bb get`, `bb solve`, ...) keeps working. To switch to the single task, replace your `:tasks` with the `aoc` task above.
 
 ### Choosing a Puzzle
 
-Every task takes `:year` and `:day`. When left out:
+Every puzzle command takes `:year` and `:day`. When left out:
 
 * `:year` defaults to the current year during December, otherwise last year's event
 * `:day` defaults to today's puzzle while the event is running. Outside the event you need to pass `:day`
 
-Since 2025, AoC has 12 puzzles per event instead of 25, and the tasks check for this.
+Since 2025, AoC has 12 puzzles per event instead of 25, and the commands check for this.
 
 ### Authentication
 
@@ -94,7 +87,7 @@ Treat this value like a password: anyone who has it can act as you on AoC.
 Once you have your token, you will need to store the value for the scripts to use. This is done using the `auth` command:
 
 ```shell
-$ bb auth --year <YEAR> --session <SESSION TOKEN>
+$ bb aoc auth --year <YEAR> --session <SESSION TOKEN>
 ```
 
 If you don't specify a year, the script will assume the current year. You can store session tokens for multiple years within the same repo.
@@ -142,7 +135,7 @@ If downloading input fails with an error like `PKIX path building failed` or `un
    }
    ```
 
-   Open a new shell (or `source` the file), then run `bb get` again.
+   Open a new shell (or `source` the file), then run `bb aoc get` again.
 
 To check whether the proxy is the cause, run `curl -v https://adventofcode.com 2>&1 | grep issuer`. If the issuer is your company rather than a public CA such as Let's Encrypt, the proxy is re-signing the traffic.
 
@@ -153,45 +146,45 @@ When your company's root CA is renewed, re-run the `keytool` import with the new
 
 When you are ready to start solving a problem the framework can generate a starting file for you to use and which will be compatible with the included runners.
 
-To create a new solution file execute the `new` task:
+To create a new solution file execute the `new` command:
 
 ```shell
-$ bb new --year <YEAR> --day <DAY>
+$ bb aoc new --year <YEAR> --day <DAY>
 ```
 
 This will create a new file under `src/y<YEAR>/d<DAY>.clj`
 
 ### Downloading Input
 
-Your puzzle input can be downloaded directly from AOC. Using the `get` task you can pull any available input. With no parameters the input for today will be pulled.
+Your puzzle input can be downloaded directly from AOC. Using the `get` command you can pull any available input. With no parameters the input for today will be pulled.
 
 ```shell
-$ bb get --year <YEAR> --day <DAY>
+$ bb aoc get --year <YEAR> --day <DAY>
 ```
 
-If the input has already been pulled, the task will not re-pull the input. If the puzzle isn't unlocked yet, or your session has expired, the task prints a message saying so and exits non-zero.
+If the input has already been pulled, the command will not re-pull the input. If the puzzle isn't unlocked yet, or your session has expired, the command prints a message saying so and exits non-zero.
 
 ### Testing your Solution
 
 A `clojure.test` runner has also been included if you want to write tests against your solution. This can be a helpful way to use the samples which are provided in the puzzles each day.
 
-All tests in the solution's namespace will be executed. The task exits with a non-zero status if any test fails. To run your tests use the `test` task.
+All tests in the solution's namespace will be executed. The command exits with a non-zero status if any test fails. To run your tests use the `test` command.
 
 ```shell
-$ bb test --year <YEAR> --day <DAY>
+$ bb aoc test --year <YEAR> --day <DAY>
 ```
 
 ### Running your Solution
 
-When you are ready to run your solution, the framework is ready to help with the `solve` task. This task will check for input and automatically download if missing. The input will be passed to the generator fn within your ns. The result of the generator will be passed to both the `solve-part-1` and `solve-part-2` functions. The result of both functions will be printed along with how long each took. Lazy results are realised inside the timing, so a lazy generator's parsing time is reported against the generator rather than part 1. Anything your functions print (e.g. debug output) is shown as normal. If no parameters are passed today's date will be used.
+When you are ready to run your solution, the framework is ready to help with the `solve` command. This command will check for input and automatically download if missing. The input will be passed to the generator fn within your ns. The result of the generator will be passed to both the `solve-part-1` and `solve-part-2` functions. The result of both functions will be printed along with how long each took. Lazy results are realised inside the timing, so a lazy generator's parsing time is reported against the generator rather than part 1. Anything your functions print (e.g. debug output) is shown as normal. If no parameters are passed today's date will be used.
 
 ```shell
-$ bb solve --year <YEAR> --day <DAY>
+$ bb aoc solve --year <YEAR> --day <DAY>
 ```
 
 ### Adding Dependencies
 
-If your solutions need any additional dependencies you can add them to the `:deps` map within the `bb.edn`. They will be pulled automatically on the next task execution.
+If your solutions need any additional dependencies you can add them to the `:deps` map within the `bb.edn`. They will be pulled automatically on the next run.
 
 Currently all solutions will run within GraalVM and more specifically the babashka runtime environment. Not all features of clojure are supported. There are a number of libraries pre-included with babashka that you can make use of with no additional configuration. See the [docs](https://book.babashka.org/#libraries) for more information.
 
@@ -218,6 +211,11 @@ To change the generated solution files, put a `solution.template` file in the ro
 Run the library's tests with `bb test`.
 
 ## Changelog
+
+### 0.3.0
+* New `init` command sets up a project (`bb.edn`, `.gitignore`, `src/`) in one step
+* Single entry point: one `aoc` task in `bb.edn` runs every command (`bb aoc solve`, `bb aoc help`, ...), so new commands no longer need `bb.edn` changes. The per-command task functions still work
+* Hints in messages show the command the way you run it (`bb aoc new` or `bb new`)
 
 ### Unreleased -- 0.2.0
 * **Security:** TLS certificates are verified again. 0.1.x turned verification off, which exposed your session cookie to anyone able to intercept traffic. See *SSL Errors and Corporate Proxies* if you hit certificate errors

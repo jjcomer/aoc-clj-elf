@@ -2,6 +2,7 @@
   (:require [aoc-clj-elf.runner :as runner]
             [aoc-clj-elf.generate :as generate]
             [aoc-clj-elf.api :as api]
+            [aoc-clj-elf.init :as init]
             [aoc-clj-elf.util :as util]
             [clojure.string :as str]
             [babashka.cli :as cli]))
@@ -58,3 +59,45 @@
 (defn store-auth-task [auth-file args]
   (run-with-opts store-auth-spec args
                  (fn [{:keys [year session]}] (api/store-auth auth-file year session))))
+
+(defn init-task [args]
+  (if (some help-flags args)
+    (println "Sets up bb.edn, .gitignore and src/ in the current directory. Existing files are left alone.")
+    (do (run! println (init/init! "."))
+        (println (str "\nNext: store your session with `" util/*cmd* " auth :session <SESSION>`, "
+                      "then run `" util/*cmd* " new` to start today's puzzle")))))
+
+;; Single entry point
+
+(def default-input-dir "input")
+(def default-auth-file "auth.edn")
+
+(def commands
+  [["new" "Creates a skeleton solution for a puzzle" gen-new-task]
+   ["get" "Downloads the input for a puzzle" #(get-input-task default-auth-file default-input-dir %)]
+   ["solve" "Runs a solution against its input, downloading the input if needed" #(solve-task default-input-dir default-auth-file %)]
+   ["test" "Runs the tests in a solution" run-tests-task]
+   ["auth" "Stores your AoC session token" #(store-auth-task default-auth-file %)]
+   ["init" "Sets up a new AoC project in the current directory" init-task]])
+
+(defn- print-usage []
+  (println (str "Usage: " util/*cmd* " <command> [options]\n\nCommands:"))
+  (doseq [[cmd desc] commands]
+    (println (format "  %-6s %s" cmd desc)))
+  (println (str "\nPuzzle commands take :year <YEAR> and :day <DAY>, defaulting to today's puzzle during the event."
+                "\nRun `" util/*cmd* " <command> :help` for a command's options.")))
+
+(defn -main
+  "Runs a command, e.g. `bb aoc solve :day 4`. Set up a bb task with
+  `(apply aoc-clj-elf.core/-main *command-line-args*)`, or run directly with
+  `bb -m aoc-clj-elf.core <command>`."
+  [& args]
+  (binding [util/*cmd* "bb aoc"]
+    (let [[cmd & cmd-args] args
+          command (some #(when (= cmd (first %)) %) commands)]
+      (cond
+        command ((nth command 2) cmd-args)
+        (or (nil? cmd) (contains? (conj help-flags "help") cmd)) (print-usage)
+        :else (do (println (str "Unknown command: " cmd "\n"))
+                  (print-usage)
+                  (System/exit 1))))))

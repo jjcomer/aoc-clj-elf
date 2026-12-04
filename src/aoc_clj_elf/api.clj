@@ -1,7 +1,8 @@
 (ns aoc-clj-elf.api
   (:require [clojure.edn :as edn]
             [babashka.fs :as fs]
-            [babashka.http-client :as http]))
+            [babashka.http-client :as http]
+            [aoc-clj-elf.util :as util]))
 
 (def default-user-agent "github.com/jjcomer/aoc-clj-elf")
 
@@ -44,7 +45,7 @@
   (case (long status)
     ;; AoC answers a missing session with 400 and an invalid/expired one with 500
     (400 500) (str "AoC rejected the session for " year " (HTTP " status "). It may have expired; "
-                   "store a fresh one with `bb auth :year " year " :session <SESSION>`")
+                   "store a fresh one with `" util/*cmd* " auth :year " year " :session <SESSION>`")
     404 (str "Input for year " year " day " day " is not available yet")
     (str "Unexpected response from AoC (HTTP " status ")")))
 
@@ -71,5 +72,5 @@
               true)
             (do (println (fetch-error-message response year day))
                 false)))))
-    (do (println "Missing auth for year" year "- add it with `bb auth :year" year ":session <SESSION>`")
+    (do (println (str "Missing auth for year " year ". Add it with `" util/*cmd* " auth :year " year " :session <SESSION>`"))
         false)))
