@@ -5,6 +5,7 @@
   it costs nothing at run time. In a REPL it defaults to on."
   (:require [babashka.fs :as fs]
             [bling.core :as bling]
+            [clojure.java.io :as io]
             [clojure.pprint :as pp]))
 
 (defonce settings
@@ -65,13 +66,25 @@
             (pp/pprint value))
         (println (str (bling/bling [:subtle label]) " " (pr-str value)))))))
 
+(defn- on-disk
+  "The absolute path of `file`. babashka sets `*file*` to an absolute path, but
+  JVM Clojure sets it relative to the classpath (e.g. `y2026/d4.clj` for
+  `src/y2026/d4.clj`), so look those up on the classpath. Nil if not found."
+  [file]
+  (if (fs/absolute? file)
+    file
+    (when-let [url (io/resource file)]
+      (when (= "file" (.getProtocol url))
+        (fs/path (.toURI url))))))
+
 (defn- source-file
   "`file` relative to the working directory when it is inside it"
   [file]
   (when file
-    (let [abs (fs/absolutize file)
-          cwd (fs/cwd)]
-      (str (if (fs/starts-with? abs cwd) (fs/relativize cwd abs) file)))))
+    (if-let [abs (some-> (on-disk file) fs/absolutize)]
+      (let [cwd (fs/cwd)]
+        (str (if (fs/starts-with? abs cwd) (fs/relativize cwd abs) abs)))
+      file)))
 
 (defmacro dbg
   "Prints `form` and its value, then returns the value. When debugging is off as
