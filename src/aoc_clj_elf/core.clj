@@ -16,32 +16,42 @@
   [spec args f]
   (if (some help-flags args)
     (println (util/show-help spec))
-    (f (cli/parse-opts args spec))))
+    (f (cli/parse-opts (util/normalize-args args) spec))))
 
 (defn- run-for-puzzle
   "Like `run-with-opts` for tasks that act on a puzzle: fills in the default
-  year/day and validates them before calling (f year day)"
-  [args f]
-  (run-with-opts util/general-input-spec args
+  year/day and validates them before calling f with the opts map"
+  [spec args f]
+  (run-with-opts spec args
                  (fn [opts]
                    (let [{:keys [error opts]} (util/resolve-year-day opts (util/now))]
                      (if error
-                       (do (println (format "%s\n\n%s" error (util/show-help util/general-input-spec)))
+                       (do (println (format "%s\n\n%s" error (util/show-help spec)))
                            (System/exit 1))
-                       (f (:year opts) (:day opts)))))))
+                       (f opts))))))
+
+(defn- debug-opts [opts]
+  (select-keys opts [:debug :pretty]))
 
 (defn solve-task [input-dir auth-file args]
-  (run-for-puzzle args #(runner/run-solution auth-file input-dir %1 %2)))
+  (run-for-puzzle util/debug-input-spec args
+                  (fn [{:keys [year day] :as opts}]
+                    (runner/run-solution auth-file input-dir year day (debug-opts opts)))))
 
 (defn run-tests-task [args]
-  (run-for-puzzle args runner/run-tests))
+  (run-for-puzzle util/debug-input-spec args
+                  (fn [{:keys [year day] :as opts}]
+                    (runner/run-tests year day (debug-opts opts)))))
 
 (defn gen-new-task [args]
-  (run-for-puzzle args generate/generate-solution))
+  (run-for-puzzle util/general-input-spec args
+                  (fn [{:keys [year day]}] (generate/generate-solution year day))))
 
 (defn get-input-task [auth-file input-dir args]
-  (run-for-puzzle args #(when-not (api/download-input auth-file input-dir %1 %2)
-                          (System/exit 1))))
+  (run-for-puzzle util/general-input-spec args
+                  (fn [{:keys [year day]}]
+                    (when-not (api/download-input auth-file input-dir year day)
+                      (System/exit 1)))))
 
 (def store-auth-spec
   (util/gen-spec {:session {:alias :s

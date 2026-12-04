@@ -1,6 +1,7 @@
 (ns aoc-clj-elf.core-test
   (:require [clojure.test :refer [deftest is testing]]
             [babashka.fs :as fs]
+            [babashka.cli :as cli]
             [clojure.edn :as edn]
             [clojure.string :as str]
             [aoc-clj-elf.api :as api]
@@ -113,3 +114,15 @@
         (is (str/includes? out cmd)))))
   (testing "command help is passed through"
     (is (str/includes? (with-out-str (core/-main "auth" ":help")) "--session"))))
+
+(deftest debug-input-spec-test
+  (is (= {:debug true :pretty false :day 3}
+         (select-keys (cli/parse-opts (util/normalize-args ["--debug" "--no-pretty" ":day" "3"]) util/debug-input-spec)
+                      [:debug :pretty :day])))
+  (testing "keyword and dash options can be mixed in any order"
+    (is (= {:debug true :pretty false :day 3}
+           (select-keys (cli/parse-opts (util/normalize-args [":day" "3" "--debug" "--no-pretty"])
+                                        util/debug-input-spec)
+                        [:debug :pretty :day]))))
+  (is (str/includes? (util/show-help util/debug-input-spec) "--debug"))
+  (is (not (str/includes? (util/show-help util/general-input-spec) "--debug"))))

@@ -52,6 +52,18 @@
   [spec]
   (cli/format-opts (merge spec {:order (vec (keys (:spec spec)))})))
 
+(defn normalize-args
+  "babashka.cli picks the option style from the first option and silently drops
+  options in the other style, so `:day 4 --debug` would lose `--debug`. Rewrites
+  keyword-style options (`:day`, `:y`) as dash-style (`--day`, `-y`) so both
+  styles can be mixed."
+  [args]
+  (map (fn [arg]
+         (if-let [[_ opt-name] (re-matches #":([a-zA-Z][\w-]*)" arg)]
+           (str (if (= 1 (count opt-name)) "-" "--") opt-name)
+           arg))
+       args))
+
 (defn gen-spec [spec defaults]
   {:spec spec
    :exec-args defaults
@@ -67,19 +79,34 @@
                  (throw (ex-info msg data)))
                (System/exit 1))})
 
+;; No defaults in the puzzle specs: babashka.cli validates defaults too, and the
+;; right defaults depend on the date, so `resolve-year-day` fills them in instead.
+;; Options are vectors of [key spec] so the help keeps this order.
+(def ^:private puzzle-opts
+  [[:year {:alias :y
+           :coerce :long
+           :desc "The year of the puzzle. Defaults to the latest event"}]
+   [:day {:alias :d
+          :coerce :long
+          :desc "The day of the puzzle. Defaults to today during the event"}]])
+
+(def ^:private debug-opts
+  [[:debug {:coerce :boolean
+            :desc "Print dbg output from the solution"}]
+   [:pretty {:coerce :boolean
+             :desc "Pretty-print dbg output (use --no-pretty for one line per value)"}]])
+
+(def ^:private help-opt
+  [:help {:alias :h
+          :coerce :boolean
+          :desc "Print out task help"}])
+
 (def general-input-spec
-  ;; No defaults here: babashka.cli validates defaults too, and the right
-  ;; defaults depend on the date, so `resolve-year-day` fills them in instead
-  (gen-spec {:year {:alias :y
-                    :coerce :long
-                    :desc "The year of the puzzle. Defaults to the latest event"}
-             :day {:alias :d
-                   :coerce :long
-                   :desc "The day of the puzzle. Defaults to today during the event"}
-             :help {:alias :h
-                    :coerce :boolean
-                    :desc "Print out task help"}}
-            {}))
+  (gen-spec (into (array-map) (conj puzzle-opts help-opt)) {}))
+
+(def debug-input-spec
+  "Options for commands that run solution code (`solve`, `test`)"
+  (gen-spec (into (array-map) (concat puzzle-opts debug-opts [help-opt])) {}))
 
 (defn year-day-error
   "Returns an error message if year/day isn't an AoC puzzle, otherwise nil"
