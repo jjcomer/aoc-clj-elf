@@ -1,7 +1,72 @@
 (ns aoc-clj-elf.core-test
-  (:require [clojure.test :refer :all]
-            [aoc-clj-elf.core :refer :all]))
+  (:require [clojure.test :refer [deftest is testing]]
+            [babashka.fs :as fs]
+            [aoc-clj-elf.api :as api]
+            [aoc-clj-elf.util :as util])
+  (:import [java.time ZonedDateTime]))
 
-(deftest a-test
-  (testing "FIXME, I fail."
-    (is (= 0 1))))
+(defn- at
+  "A time in the AoC timezone"
+  [year month day]
+  (ZonedDateTime/of year month day 12 0 0 0 util/aoc-zone))
+
+(deftest days-in-event-test
+  (is (= 25 (util/days-in-event 2024)))
+  (is (= 12 (util/days-in-event 2025))))
+
+(deftest latest-event-year-test
+  (is (= 2026 (util/latest-event-year (at 2026 12 4))))
+  (is (= 2025 (util/latest-event-year (at 2026 11 30))))
+  (is (= 2025 (util/latest-event-year (at 2026 1 2)))))
+
+(deftest resolve-year-day-test
+  (testing "defaults to today's puzzle during the event"
+    (is (= {:opts {:year 2026 :day 4}} (util/resolve-year-day {} (at 2026 12 4)))))
+
+  (testing "no default day after the event ends (12 days since 2025)"
+    (is (:error (util/resolve-year-day {} (at 2026 12 13))))
+    (is (:error (util/resolve-year-day {} (at 2026 12 30)))))
+
+  (testing "no default day for a past year"
+    (is (:error (util/resolve-year-day {:year 2024} (at 2026 12 4)))))
+
+  (testing "outside December the year defaults to the last event"
+    (is (= {:opts {:year 2025 :day 3}} (util/resolve-year-day {:day 3} (at 2026 7 30)))))
+
+  (testing "explicit year and day are validated"
+    (is (= {:opts {:year 2024 :day 25}} (util/resolve-year-day {:year 2024 :day 25} (at 2026 12 4))))
+    (is (:error (util/resolve-year-day {:year 2025 :day 13} (at 2026 12 4))))
+    (is (:error (util/resolve-year-day {:year 2014 :day 1} (at 2026 12 4))))
+    (is (:error (util/resolve-year-day {:year 2027 :day 1} (at 2026 12 4))))))
+
+(deftest time-execution-test
+  (testing "lazy results are realised inside the timing"
+    (let [realised (atom 0)
+          {:keys [return]} (util/time-execution (map (fn [x] (swap! realised inc) x) (range 5)))]
+      (is (= 5 @realised))
+      (is (= [0 1 2 3 4] return))))
+
+  (testing "infinite results don't hang"
+    (is (= [1 2 1] (take 3 (:return (util/time-execution (cycle [1 2]))))))))
+
+(deftest store-auth-test
+  (fs/with-temp-dir [dir {}]
+    (let [auth-file (str (fs/path dir "auth.edn"))]
+      (with-out-str
+        (api/store-auth auth-file 2025 "abc")
+        (api/store-auth auth-file 2026 "def"))
+      (is (= {2025 "abc" 2026 "def"} (api/read-auth auth-file)))
+      (is (= "def" (api/fetch-auth auth-file 2026)))
+      (when-not (fs/windows?)
+        (is (= "rw-------" (fs/posix->str (fs/posix-file-permissions auth-file))))))))
+
+(deftest user-agent-test
+  (fs/with-temp-dir [dir {}]
+    (let [auth-file (str (fs/path dir "auth.edn"))]
+      (is (= api/default-user-agent (api/user-agent auth-file)))
+      (spit auth-file (pr-str {:user-agent "me@example.com"}))
+      (is (= (str "me@example.com via " api/default-user-agent) (api/user-agent auth-file))))))
+
+(deftest fetch-error-message-test
+  (is (re-find #"expired" (api/fetch-error-message {:status 400} 2026 1)))
+  (is (re-find #"not available" (api/fetch-error-message {:status 404} 2026 1))))
