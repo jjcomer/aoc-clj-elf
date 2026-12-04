@@ -3,7 +3,9 @@
  :tasks {test {:doc "Run the library's tests"
                :extra-paths ["test"]
                :requires ([clojure.test :as t]
-                          [aoc-clj-elf.core-test])
-               :task (let [{:keys [fail error]} (t/run-tests 'aoc-clj-elf.core-test)]
+                          [aoc-clj-elf.core-test]
+                          [aoc-clj-elf.debug-test])
+               :task (let [{:keys [fail error]} (t/run-tests 'aoc-clj-elf.core-test
+                                                             'aoc-clj-elf.debug-test)]
                        (when (pos? (+ fail error))
                          (System/exit 1)))}}}

@@ -1,4 +1,4 @@
-(defproject io.github.jjcomer/aoc-clj-elf "0.3.0"
+(defproject io.github.jjcomer/aoc-clj-elf "0.4.0"
   :description "A clojure/babashka library for managing Advent of Code solutions"
   :url "https://github.com/jjcomer/aoc-clj-elf"
   :license {:name "Unlicense"
