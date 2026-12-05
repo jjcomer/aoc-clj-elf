@@ -1,0 +1,102 @@
+(ns aoc-clj-elf.grid.pixels-test
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is]]
+            [aoc-clj-elf.grid :as grid]
+            [aoc-clj-elf.grid.frame :as frame]
+            [aoc-clj-elf.grid.pixels :as pixels]
+            [aoc-clj-elf.grid.term :as term]))
+
+(defn- ubytes [^bytes bs] (mapv #(bit-and (long %) 0xff) bs))
+
+(deftest colour-defaults
+  (is (= [0 0 0] (pixels/colour-of nil)))
+  (is (= [40 40 40] (pixels/colour-of \.)))
+  (is (= [40 40 40] (pixels/colour-of false)))
+  (is (= [255 255 255] (pixels/colour-of \#)))
+  (is (= [255 255 255] (pixels/colour-of true)))
+  (is (= (pixels/colour-of 7) (pixels/colour-of 7)))
+  (is (not= [0 0 0] (pixels/colour-of :x))))
+
+(deftest bytes-layout
+  (let [{:keys [bytes width height]} (pixels/rgb-bytes (frame/prepare ["#." ".#"] {}) {})]
+    (is (= [2 2] [width height]))
+    (is (= 12 (alength ^bytes bytes)))
+    (is (= [255 255 255 40 40 40] (take 6 (ubytes bytes))))))
+
+(deftest overlay-colour
+  (let [opts {:layers [{:points #{[1 0]} :color :red}]}
+        {:keys [bytes]} (pixels/rgb-bytes (frame/prepare ["#."] opts) opts)]
+    (is (= (frame/rgb :red) (subvec (ubytes bytes) 3 6)))))
+
+(deftest layer-without-colour-uses-palette
+  (let [opts {:layers [{:points #{[0 0]}} {:points #{[1 0]}}]}
+        {:keys [bytes]} (pixels/rgb-bytes (frame/prepare ["#."] opts) opts)
+        bs (ubytes bytes)]
+    (is (not= (subvec bs 0 3) (subvec bs 3 6)))
+    (is (not= [255 255 255] (subvec bs 0 3)))))
+
+(deftest outside-and-base-colour-fn
+  (let [opts {:color (fn [v] (when (= v \#) :blue))
+              :layers [{:points #{[2 0]} :color :red}]}
+        {:keys [bytes]} (pixels/rgb-bytes (frame/prepare ["#."] {:layers (:layers opts)}) opts)
+        bs (ubytes bytes)]
+    (is (= (frame/rgb :blue) (subvec bs 0 3)))
+    (is (= [40 40 40] (subvec bs 3 6)))
+    (is (= (frame/rgb :red) (subvec bs 6 9))))
+  (let [opts {:layers [{:points #{[2 0]} :color :red}]}
+        {:keys [bytes]} (pixels/rgb-bytes (frame/prepare ["#"] {:layers [{:points #{[2 0]} :color :red}]}) opts)]
+    (is (= [20 20 50] (subvec (ubytes bytes) 3 6)))))
+
+(defn- unkitty [s]
+  (let [chunks (map second (re-seq #"\u001b_G[^;\u001b]*;([^\u001b]*)\u001b\\" s))
+        raw (.decode (java.util.Base64/getDecoder) ^String (apply str chunks))
+        in (java.util.zip.InflaterInputStream. (java.io.ByteArrayInputStream. raw))]
+    (ubytes (.readAllBytes in))))
+
+(deftest kitty-roundtrip
+  (let [img (pixels/rgb-bytes (frame/prepare ["#." ".#"] {}) {})
+        s (pixels/kitty img {:cols 4 :rows 2})]
+    (is (str/starts-with? s "\u001b_Ga=d,d=I,i=1,q=2\u001b\\"))
+    (is (= (ubytes (:bytes img)) (unkitty s)))
+    (doseq [part ["f=24" "o=z" "s=2" "v=2" "i=1" "c=4" "r=2" "C=1"]]
+      (is (str/includes? s part) part))))
+
+(deftest kitty-chunks
+  (let [rnd (java.util.Random. 1)
+        bs (byte-array (* 200 200 3))
+        _ (.nextBytes rnd bs)
+        s (pixels/kitty {:bytes bs :width 200 :height 200} {:cols 40 :rows 20})
+        cmds (re-seq #"\u001b_G([^;]*);([^\u001b]*)\u001b\\" s)
+        data (rest cmds)]
+    (is (> (count data) 3))
+    (is (every? #(<= (count (nth % 2)) 4096) data))
+    (is (= [true] (distinct (map #(str/includes? (second %) "m=1") (butlast data)))))
+    (is (str/includes? (second (last data)) "m=0"))
+    (is (= (ubytes bs) (unkitty s)))))
+
+(deftest fit-keeps-cells-square
+  (is (= [46 23] (pixels/fit [10 10] [80 23])))
+  (is (= [80 2] (pixels/fit [200 10] [80 24])))
+  (is (= [1 24] (pixels/fit [1 1000] [80 24])))
+  (is (every? pos? (pixels/fit [1000 1] [80 24]))))
+
+(deftest plain-pixels-falls-back-to-text
+  (is (str/starts-with? (with-out-str (grid/show* ["#"] {:mode :pixels})) "#\n")))
+
+(deftest interactive-pixels-write
+  (let [writes (atom [])
+        t {:write #(swap! writes conj %) :read-key (constantly \space)
+           :key-ready? (constantly false) :size (constantly [80 24])
+           :enter! (constantly nil) :leave! (constantly nil)}]
+    (try
+      (swap! grid/session assoc :term t)
+      (with-out-str (grid/show* ["##" "#."] {:mode :pixels}))
+      (finally
+        (with-out-str (grid/end-session!))
+        (swap! grid/session assoc :term nil)))
+    (let [w (first @writes)
+          r 23]
+      (is (str/starts-with? w (str term/sync-start term/home "\u001b_Ga=d")))
+      (is (str/includes? w "c=46,r=23"))
+      (is (str/includes? w (str "\u001b[" (inc r) ";1H" "step 1")))
+      (is (str/ends-with? w (str term/clear-below term/sync-end))))))

@@ -71,7 +71,7 @@
   (and (<= x0 x x1) (<= y0 y y1)))
 
 (defn prepare
-  "Reads `grid` with `opts` into {:bounds :grid-bounds :value :overlay :dropped}"
+  "Reads `grid` with `opts` into {:bounds :grid-bounds :cell :value :overlay :dropped}"
   [grid opts]
   (let [{:keys [bounds cell]} (shape/accessors grid opts)
         flip? (= :row-col (:coords opts))
@@ -103,6 +103,7 @@
                    :color (some-> (:color opts) (apply [v]))}))]
     {:bounds all-bounds
      :grid-bounds bounds
+     :cell cell
      :value value
      :overlay overlay
      :dropped dropped}))

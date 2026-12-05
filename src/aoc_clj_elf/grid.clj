@@ -5,6 +5,7 @@
   (:require [clojure.string :as str]
             [aoc-clj-elf.debug :as debug]
             [aoc-clj-elf.grid.frame :as frame]
+            [aoc-clj-elf.grid.pixels :as pixels]
             [aoc-clj-elf.grid.spec :as spec]
             [aoc-clj-elf.grid.term :as term]))
 
@@ -171,27 +172,47 @@
        (take-last n)
        (map #(if (> (count %) cols) (subs % 0 cols) %))))
 
+(defn- pixel-frame
+  "The Kitty string for the prepared frame, sized to the area `cols` x
+  `avail-rows`, and the number of terminal rows it covers. Nil without bounds."
+  [prepared opts cols avail-rows]
+  (when (:bounds prepared)
+    (let [image (pixels/rgb-bytes prepared opts)
+          [c r] (pixels/fit [(:width image) (:height image)] [cols avail-rows])]
+      {:text (pixels/kitty image {:cols c :rows r}) :rows r})))
+
 (defn- frame-write
   "The text for one frame: the grid sized to the terminal, the status line,
   and the last captured lines that fit (leaving the grid at least one row)"
   [step grid opts term captured]
   (let [[cols rows] ((:size term))
         tail (tail-lines captured (min max-tail (max 0 (- rows 2))) cols)
+        avail-rows (max 1 (- rows 1 (count tail)))
         prepared (frame/prepare grid opts)
-        {:keys [text clipped?]} (frame/text prepared opts
-                                            {:max-width cols
-                                             :max-height (max 0 (- rows 1 (count tail)))
-                                             :ansi? true})
-        status (status-line step opts {:interactive? true :clipped? clipped?
-                                       :dropped (:dropped prepared) :width cols})]
-    ;; every line erases to its end, so a narrower frame leaves nothing behind
-    (str term/sync-start term/home
-         (when (seq text)
-           (str/join "\n" (map #(str % erase-line) (str/split-lines text))))
-         term/clear-below
-         (when (seq text) "\n") status erase-line
-         (apply str (map #(str "\n" % erase-line) tail))
-         term/sync-end)))
+        status (fn [clipped?]
+                 (status-line step opts {:interactive? true :clipped? clipped?
+                                         :dropped (:dropped prepared) :width cols}))
+        tail-str (apply str (map #(str "\n" % erase-line) tail))]
+    (if-let [{img :text img-rows :rows}
+             (when (= :pixels (:mode opts))
+               (pixel-frame prepared opts cols avail-rows))]
+      ;; the image doesn't move the cursor: put it under the image by hand
+      (str term/sync-start term/home img
+           "\u001b[" (inc img-rows) ";1H"
+           (status false) erase-line tail-str
+           term/clear-below term/sync-end)
+      (let [{:keys [text clipped?]} (frame/text prepared opts
+                                                {:max-width cols
+                                                 :max-height (max 0 (- rows 1 (count tail)))
+                                                 :ansi? true})]
+        ;; every line erases to its end, so a narrower frame leaves nothing behind
+        (str term/sync-start term/home
+             (when (seq text)
+               (str/join "\n" (map #(str % erase-line) (str/split-lines text))))
+             term/clear-below
+             (when (seq text) "\n") (status clipped?) erase-line
+             tail-str
+             term/sync-end)))))
 
 (defn- wait-for-key
   "Continuing: sleeps `:delay-ms` and goes back to stepping if a key was

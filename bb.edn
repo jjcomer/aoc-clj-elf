@@ -7,6 +7,7 @@
                           [aoc-clj-elf.debug-test]
                           [aoc-clj-elf.grid-test]
                           [aoc-clj-elf.grid.frame-test]
+                          [aoc-clj-elf.grid.pixels-test]
                           [aoc-clj-elf.grid.shape-test]
                           [aoc-clj-elf.grid.spec-test]
                           [aoc-clj-elf.grid.term-test])
@@ -14,6 +15,7 @@
                                                              'aoc-clj-elf.debug-test
                                                              'aoc-clj-elf.grid-test
                                                              'aoc-clj-elf.grid.frame-test
+                                                             'aoc-clj-elf.grid.pixels-test
                                                              'aoc-clj-elf.grid.shape-test
                                                              'aoc-clj-elf.grid.spec-test
                                                              'aoc-clj-elf.grid.term-test)]
