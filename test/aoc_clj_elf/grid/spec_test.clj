@@ -38,12 +38,44 @@
 (deftest bad-mode
   (let [m (message {:mode :pixel})]
     (is (str/includes? m ":chars"))
-    (is (str/includes? m ":pixels"))))
+    (is (str/includes? m ":pixels"))
+    (is (str/includes? m ":mode: got :pixel"))))
 
 (deftest state-shaped-points
   (let [m (message {:layers [{:points #{[[1 2] :up]}}]})]
-    (is (str/includes? m "[[1 2] :up]"))
-    (is (str/includes? m "[x y]"))))
+    (is (str/includes? m "got [[1 2] :up]"))
+    (is (str/includes? m "[x y]")))
+  (let [m (message {:layers [{:points #{[1 2] [[1 2] :up]}}]})
+        lines (rest (str/split-lines m))]
+    (is (= 1 (count lines)))
+    (is (str/includes? m "got [[1 2] :up]"))
+    (is (not-any? #(str/includes? % "got [1 2]") lines))))
+
+(deftest strict-rejections
+  (doseq [[opts needle] [[{:char \X} ":char"]
+                         [{:color :red} ":color"]
+                         [{:layers [{:points {[1 2] :a [1 :x] :b}}]} "[1 :x]"]
+                         [{:layers [{:points #{} :char 5}]} ":layers 0 :char"]
+                         [{:layers {:points #{}}} ":layers"]
+                         [{:layers [5]} "expected a layer map"]
+                         [{:delay-ms -1} ":delay-ms"]
+                         [{:layers [{:points #{} :color [300 0 0]}]} "[300 0 0]"]
+                         [{:coords :yx} ":coords"]
+                         [[1 2] "map"]]]
+    (let [m (message opts)]
+      (is (some? m) (pr-str opts))
+      (when m (is (str/includes? m needle) (pr-str opts))))))
+
+(deftest concise-messages
+  (is (< (count (message {:layers [{:points (range 100000)}]})) 1000))
+  (is (= 1 (count (rest (str/split-lines (message {:layers [5]}))))))
+  (is (= 1 (count (rest (str/split-lines
+                         (message {:layers [{:points #{} :color [1 2 "x"]}]}))))))
+  (is (= 1 (count (rest (str/split-lines
+                         (message {:layers [{:points {[1 2] :a [1 :x] :b}}]}))))))
+  (let [m (message {:layers [{:points (range 10)}]})]
+    (is (= 4 (count (rest (str/split-lines m)))))
+    (is (str/includes? m "and 7 more"))))
 
 (deftest problems-in-ex-data
   (let [e (try (spec/check-opts! {:mode :nope}) (catch Exception e e))]

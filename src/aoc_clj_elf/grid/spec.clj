@@ -16,8 +16,6 @@
                     (fn [v] (every? #(<= 0 % 255) v))))
 (s/def ::colour (s/or :named colour-names :rgb ::rgb))
 
-(s/def ::points (s/or :coll (s/coll-of ::point)
-                      :map (s/map-of ::point any?)))
 
 (s/def :opts/bounds fn?)
 (s/def :opts/cell fn?)
@@ -29,12 +27,10 @@
 (s/def :opts/delay-ms nat-int?)
 (s/def :opts/layers (s/coll-of ::layer :kind vector?))
 
-(s/def :layer/points ::points)
 (s/def :layer/char (s/or :char char? :string string? :fn fn?))
-(s/def :layer/color (s/or :colour ::colour :fn fn?))
 (s/def :layer/label string?)
 
-(s/def ::layer (s/keys :opt-un [:layer/points :layer/char :layer/color :layer/label]))
+(s/def ::layer (s/keys :opt-un [:layer/char :layer/label]))
 (s/def ::opts (s/keys :opt-un [:opts/bounds :opts/cell :opts/char :opts/color
                                :opts/coords :opts/mode :opts/info :opts/delay-ms
                                :opts/layers]))
@@ -55,17 +51,52 @@
       :mode "one of :chars, :pixels"
       :delay-ms "a non-negative integer"
       :layers "a vector of layer maps"
-      :points "a collection of points [x y] (two ints), or a map of [x y] to value"
+      :points "a point [x y] (two ints)"
+      :points-coll "a collection of points [x y] (two ints), or a map of [x y] to value"
       :label "a string"
       "a valid value")))
+
+(defn- show [v]
+  (let [s (pr-str v)]
+    (if (> (count s) 100) (str (subs s 0 100) "...") s)))
 
 (defn- path-str [in]
   (if (seq in) (str/join " " (map pr-str in)) "opts"))
 
 (defn- unknown-keys [m allowed in]
-  (for [k (keys m) :when (not (contains? allowed k))]
+  (for [k (sort-by pr-str (keys m)) :when (not (contains? allowed k))]
     {:path (conj in k)
      :message (str "unknown key (allowed: " (str/join " " (sort allowed)) ")")}))
+
+(def ^:private max-bad-points 3)
+
+(defn- points-problems [points in]
+  (cond
+    (not (coll? points))
+    [{:path in :message (str "got " (show points) ", expected a collection of points "
+                             "[x y] (two ints), or a map of [x y] to value")}]
+
+    :else
+    (let [items (if (map? points) (keys points) points)
+          bad (into [] (remove #(s/valid? ::point %)) items)]
+      (concat
+       (for [p (take max-bad-points bad)]
+         {:path in :message (str "got " (show p) ", expected a point [x y] (two ints)")})
+       (when (> (count bad) max-bad-points)
+         [{:path in :message (str "... and " (- (count bad) max-bad-points) " more bad points")}])))))
+
+(defn- layer-problems [i layer]
+  (if-not (map? layer)
+    [{:path [:layers i] :message (str "got " (show layer) ", expected a layer map")}]
+    (concat
+     (when (contains? layer :points)
+       (points-problems (:points layer) [:layers i :points]))
+     (when (and (contains? layer :color)
+                (not (fn? (:color layer)))
+                (not (s/valid? ::colour (:color layer))))
+       [{:path [:layers i :color]
+         :message (str "got " (show (:color layer)) ", expected "
+                       (expected [:layers i :color]))}]))))
 
 (defn- problems [opts]
   (if-not (map? opts)
@@ -79,14 +110,26 @@
                                       (when (map? l)
                                         (unknown-keys l layer-keys [:layers i])))
                                     layers))))
+          layer-ps (when (vector? layers)
+                     (apply concat (map-indexed layer-problems layers)))
           explained (->> (:clojure.spec.alpha/problems (s/explain-data ::opts opts))
+                         (remove (fn [{:keys [in]}] (some number? in)))
                          (map (fn [{:keys [in val]}]
                                 (let [in (vec in)]
                                   {:path in
-                                   :message (str "got " (pr-str val)
+                                   :message (str "got " (show val)
                                                  ", expected " (expected in))})))
-                         distinct)]
-      (concat unknown explained))))
+                         distinct)
+          layer-spec (->> (:clojure.spec.alpha/problems (s/explain-data ::opts opts))
+                          (filter (fn [{:keys [in]}] (and (some number? in)
+                                                          (not (number? (last in))))))
+                          (map (fn [{:keys [in val]}]
+                                 (let [in (vec in)]
+                                   {:path in
+                                    :message (str "got " (show val) ", expected "
+                                                  (expected in))})))
+                          distinct)]
+      (concat unknown explained layer-spec layer-ps))))
 
 (defn- problem-line [{:keys [path message]}]
   (str "  " (path-str path) ": " message))
