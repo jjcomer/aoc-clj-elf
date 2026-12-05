@@ -3,7 +3,8 @@
             [clojure.test :refer [deftest is use-fixtures]]
             [aoc-clj-elf.debug :as debug]
             [aoc-clj-elf.grid :as grid :refer [show]]
-            [aoc-clj-elf.grid.term :as term]))
+            [aoc-clj-elf.grid.term :as term]
+            [aoc-clj-elf.runner :as runner]))
 
 (use-fixtures :each
   (fn [t]
@@ -316,3 +317,61 @@
         (show ["#"] {})))
     ;; the long line starts before the scanned window, so it is not shown
     (is (= ["one" "two"] (rest (str/split-lines (status-and-tail (second (:writes @calls)))))))))
+
+;; Runner integration
+
+(defn- activate!
+  "Makes the session look active on `t`, so end-session! calls its :leave!"
+  [t]
+  (swap! grid/session assoc :term t :active? true :captured (java.io.StringWriter.)))
+
+(deftest grid-term-off-without-debug
+  (is (nil? (runner/grid-term {}))))
+
+(deftest report-hook-ends-session-before-failure
+  (let [[t _] (fake-term [])
+        order (atom [])
+        hooked (runner/grid-report-hook (fn [m] (swap! order conj [:report (:type m)])))
+        t (assoc t :leave! #(swap! order conj :leave))]
+    (doseq [type [:fail :error]]
+      (reset! order [])
+      (activate! t)
+      (with-out-str (hooked {:type type}))
+      (is (= [:leave [:report type]] @order)))))
+
+(deftest report-hook-ends-after-test-var
+  (let [[t _] (fake-term [])
+        order (atom [])
+        hooked (runner/grid-report-hook (fn [m] (swap! order conj [:report (:type m)])))
+        t (assoc t :leave! #(swap! order conj :leave))]
+    (activate! t)
+    (with-out-str (hooked {:type :end-test-var}))
+    (is (= [[:report :end-test-var] :leave] @order))))
+
+(deftest report-hook-leaves-other-events-alone
+  (let [[t calls] (fake-term [])
+        seen (atom [])
+        hooked (runner/grid-report-hook #(swap! seen conj (:type %)))]
+    (activate! t)
+    (hooked {:type :pass})
+    (is (= [:pass] @seen))
+    (is (zero? (:leave @calls)))))
+
+(deftest run-test-ns-uses-report-hook
+  ;; a throwaway namespace with one failing test, run quietly
+  (let [ns-sym 'aoc-clj-elf.grid-test.failing
+        [t calls] (fake-term [])]
+    (binding [*ns* (create-ns ns-sym)]
+      (refer-clojure)
+      (eval '(clojure.test/deftest failing (clojure.test/is (= 1 2)))))
+    (activate! t)
+    (binding [clojure.test/*test-out* (java.io.StringWriter.)]
+      (with-out-str (runner/run-test-ns ns-sym)))
+    ;; the failure and the end of the test var each ended the session
+    (is (= 1 (:leave @calls)))
+    (is (not (:active? @grid/session)))
+    (remove-ns ns-sym)))
+
+(deftest template-requires-grid
+  (is (str/includes? (slurp (clojure.java.io/resource "solution.template"))
+                     "[aoc-clj-elf.grid :as grid]")))
