@@ -20,4 +20,8 @@
                                                              'aoc-clj-elf.grid.spec-test
                                                              'aoc-clj-elf.grid.term-test)]
                        (when (pos? (+ fail error))
-                         (System/exit 1)))}}}
+                         (System/exit 1)))}
+        grid-demo {:doc "Step through a demo of the grid visualiser"
+                   :extra-paths ["dev"]
+                   :requires ([grid-demo])
+                   :task (grid-demo/-main)}}}
