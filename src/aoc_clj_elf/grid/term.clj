@@ -50,44 +50,60 @@
           (with-open [_ (java.io.FileInputStream. "/dev/tty")] true)))
     (catch Throwable _ false)))
 
-(defn- stty
-  "Run stty against /dev/tty, returning trimmed stdout."
+(defn- real-stty
+  "Run stty against /dev/tty, returning trimmed stdout. Throws on a
+  non-zero exit status."
   [& args]
   (let [pb (ProcessBuilder. ^java.util.List (into ["stty"] args))
         _ (.redirectInput pb (java.lang.ProcessBuilder$Redirect/from (java.io.File. "/dev/tty")))
         p (.start pb)
-        out (slurp (.getInputStream p))]
-    (.waitFor p)
+        out (slurp (.getInputStream p))
+        code (.waitFor p)]
+    (when-not (zero? code)
+      (throw (ex-info "stty failed" {:args args :exit code})))
     (str/trim out)))
 
+(defn- parse-size [s]
+  (try
+    (let [[rows cols] (map parse-long (str/split (str s) #"\s+"))]
+      (when (and rows cols (pos? rows) (pos? cols))
+        [cols rows]))
+    (catch Exception _ nil)))
+
 (defn open
-  "The real terminal on /dev/tty, as a map of functions."
-  []
-  (let [in (java.io.FileInputStream. "/dev/tty")
-        out (java.io.FileOutputStream. "/dev/tty")
-        saved (atom nil)
-        hook? (atom false)
-        write (fn [s]
-                (.write out (.getBytes ^String s "UTF-8"))
-                (.flush out))
-        leave! (fn []
-                 (when-let [s @saved]
-                   (reset! saved nil)
-                   (write leave-alt)
-                   (stty s)))
-        enter! (fn []
-                 (when-not @saved
-                   (reset! saved (stty "-g"))
-                   (stty "-icanon" "-echo" "min" "1")
-                   (write enter-alt)
-                   (when (compare-and-set! hook? false true)
-                     (.addShutdownHook (Runtime/getRuntime)
-                                       (Thread. ^Runnable leave!)))))]
-    {:write write
-     :read-key (fn [] (let [b (.read in)] (if (neg? b) \q (char b))))
-     :key-ready? (fn [] (pos? (.available in)))
-     :size (fn []
-             (let [[rows cols] (map parse-long (str/split (stty "size") #"\s+"))]
-               [cols rows]))
-     :enter! enter!
-     :leave! leave!}))
+  "The real terminal on /dev/tty, as a map of functions. The optional map
+  replaces the real pieces (for tests): :stty (fn [& args] out-string),
+  :out (OutputStream), :in (InputStream), :add-hook (fn [thread])."
+  ([] (open {}))
+  ([{:keys [stty out in add-hook]}]
+   (let [stty (or stty real-stty)
+         in (or in (java.io.FileInputStream. "/dev/tty"))
+         out (or out (java.io.FileOutputStream. "/dev/tty"))
+         add-hook (or add-hook #(.addShutdownHook (Runtime/getRuntime) ^Thread %))
+         saved (atom nil)
+         hook? (atom false)
+         write (fn [s]
+                 (.write ^java.io.OutputStream out (.getBytes ^String s "UTF-8"))
+                 (.flush ^java.io.OutputStream out))
+         leave! (fn []
+                  (let [[s] (reset-vals! saved nil)]
+                    (when s
+                      (try
+                        (write leave-alt)
+                        (finally
+                          (stty s))))))
+         enter! (fn []
+                  (when-not @saved
+                    (when (compare-and-set! hook? false true)
+                      (add-hook (Thread. ^Runnable leave!)))
+                    (reset! saved (stty "-g"))
+                    (stty "-icanon" "-echo" "min" "1")
+                    (write enter-alt)))]
+     {:write write
+      :read-key (fn [] (let [b (.read ^java.io.InputStream in)] (if (neg? b) \q (char b))))
+      :key-ready? (fn [] (pos? (.available ^java.io.InputStream in)))
+      :size (fn []
+              (or (try (parse-size (stty "size")) (catch Exception _ nil))
+                  [80 24]))
+      :enter! enter!
+      :leave! leave!})))
