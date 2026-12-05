@@ -8,6 +8,10 @@
   "How far layer points may stick out past the grid on each side"
   10)
 
+(def max-span
+  "Most cells per axis drawn when the grid itself has no bounds"
+  2000)
+
 (def ^:private colours
   {:red [230 70 70]
    :green [80 200 90]
@@ -49,14 +53,14 @@
       (map (fn [[p v]] [(f p) v]) points)
       (map (fn [p] [(f p) ::collection]) points))))
 
-(defn- layer-style [{:keys [char color]} v]
+(defn- layer-style [{layer-char :char layer-color :color} v]
   (let [coll? (= ::collection v)
         v (if coll? true v)
         ch (cond
-             (nil? char) (if coll? \* (default-char v))
-             (fn? char) (->char (char v))
-             :else (->char char))
-        col (if (fn? color) (color v) color)]
+             (nil? layer-char) (if coll? \* (default-char v))
+             (fn? layer-char) (->char (layer-char v))
+             :else (->char layer-char))
+        col (if (fn? layer-color) (layer-color v) layer-color)]
     {:char ch :color col}))
 
 (defn- extent [[x0 y0 x1 y1] points]
@@ -71,13 +75,18 @@
   [grid opts]
   (let [{:keys [bounds cell]} (shape/accessors grid opts)
         flip? (= :row-col (:coords opts))
-        margin-box (when bounds
-                     (let [[x0 y0 x1 y1] bounds]
-                       [(- x0 max-margin) (- y0 max-margin)
-                        (+ x1 max-margin) (+ y1 max-margin)]))
-        keep? (if margin-box #(inside? margin-box %) (constantly true))
         entries (vec (map-indexed (fn [i l] [i l (layer-entries l flip?)])
                                   (:layers opts)))
+        limit-box (if bounds
+                    (let [[x0 y0 x1 y1] bounds]
+                      [(- x0 max-margin) (- y0 max-margin)
+                       (+ x1 max-margin) (+ y1 max-margin)])
+                    (let [ps (for [[_ _ es] entries [p _] es] p)]
+                      (when (seq ps)
+                        (let [mx (apply min (map first ps))
+                              my (apply min (map second ps))]
+                          [mx my (+ mx (dec max-span)) (+ my (dec max-span))]))))
+        keep? (if limit-box #(inside? limit-box %) (constantly true))
         kept (for [[i l es] entries [p v] es :when (keep? p)]
                [p (assoc (layer-style l v) :layer i)])
         dropped (- (reduce + (map (fn [[_ _ es]] (count es)) entries))
@@ -109,14 +118,14 @@
 (defn- cell-str [{:keys [grid-bounds value overlay]} ansi? p]
   (let [o (get overlay p)
         in? (and grid-bounds (inside? grid-bounds p))
-        {:keys [char color]} (or o (when in? (value p)))
-        char (or char \space)
+        {ch :char color :color} (or o (when in? (value p)))
+        ch (or ch \space)
         colour (when color (fg color))]
     (cond
-      ansi? (str (when-not in? (bg)) colour char
+      ansi? (str (when-not in? (bg)) colour ch
                  (when (or colour (not in?)) reset))
       (and (not in?) (nil? o)) "░"
-      :else (str char))))
+      :else (str ch))))
 
 (defn text
   "Renders a prepared frame to {:text s :clipped? bool}"

@@ -39,3 +39,23 @@
     (is (str/includes? (:text r) "\u001b[48;2;40;40;40m"))
     (is (str/includes? (:text r) "\u001b[38;2;"))
     (is (str/ends-with? (:text r) "\u001b[0m"))))
+
+(deftest empty-grid-far-points-capped
+  (let [t (System/nanoTime)
+        p (frame/prepare [] {:layers [{:points #{[0 0] [100000 100000]}}]})]
+    (is (= [0 0 0 0] (:bounds p)))
+    (is (= 1 (:dropped p)))
+    (is (< (/ (- (System/nanoTime) t) 1e9) 2))))
+
+(deftest empty-grid-span-kept
+  (let [p (frame/prepare #{} {:layers [{:points #{[0 0] [500 300]}}]})]
+    (is (= [0 0 500 300] (:bounds p)))
+    (is (= 0 (:dropped p)))))
+
+(deftest row-col-point-map-keys-flip
+  (let [p (frame/prepare [".."  ".."] {:coords :row-col :layers [{:points {[1 0] 5}}]})]
+    (is (= \5 (get-in p [:overlay [0 1] :char])))))
+
+(deftest collection-layer-default-char
+  (is (= \* (get-in (frame/prepare ["."] {:layers [{:points #{[0 0]}}]})
+                    [:overlay [0 0] :char]))))
