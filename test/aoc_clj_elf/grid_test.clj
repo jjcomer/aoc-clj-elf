@@ -63,11 +63,29 @@
       :leave! #(swap! calls update :leave inc)}
      calls]))
 
-(defn- status-and-tail
+(def ^:private erase-line "\u001b[K")
+
+(defn- status-and-tail-raw
   "The text after the frame in a frame write: status line then captured tail"
   [w]
   (let [after (subs w (+ (str/index-of w term/clear-below) (count term/clear-below)))]
     (str/replace (subs after 0 (str/index-of after term/sync-end)) #"^\n" "")))
+
+(defn- status-and-tail
+  "As `status-and-tail-raw`, without the erase-line codes"
+  [w]
+  (str/replace (status-and-tail-raw w) erase-line ""))
+
+(defn- frame-raw
+  "The frame rows of a frame write"
+  [w]
+  (subs w (+ (str/index-of w term/home) (count term/home))
+        (str/index-of w term/clear-below)))
+
+(defn- frame-of
+  "The frame rows of a frame write, without colour or erase-line codes"
+  [w]
+  (str/replace (frame-raw w) #"\x1b\[[0-9;]*[mK]" ""))
 
 (deftest disabled-show-is-bare-form
   (reset! debug/settings (assoc @debug/settings :enabled? false))
@@ -88,7 +106,7 @@
                            :layers [{:points #{[0 0]} :char \^ :label "guard"}
                                     {:points #{[0 0]} :char (constantly \X) :label "seen"}
                                     {:points #{[500 0]}}]}))]
-    (is (str/includes? out "step 1 · {:dir :up} · ^ guard · seen  (1 points off screen)"))
+    (is (str/includes? out "step 1  (1 points off screen) · {:dir :up} · ^ guard · seen\n"))
     (is (not (str/includes? out "[space]")))))
 
 (deftest interactive-steps-and-redraws
@@ -163,7 +181,7 @@
                               (println "before")
                               (throw (ex-info "boom" {}))))))
     (is (= 1 (:leave @calls)))
-    (is (= "before\nGrid: 1 steps shown\n" (str out)))
+    (is (= "before\nGrid: 1 step shown\n" (str out)))
     (is (nil? (:term @grid/session)))
     (is (false? (:active? @grid/session)))))
 
@@ -194,26 +212,21 @@
         (dotimes [i 12] (println "line" i))
         (show big {})))
     (let [w (second (:writes @calls))
-          frame (subs w (+ (str/index-of w term/home) (count term/home))
-                      (str/index-of w term/clear-below))
-          rows (str/split-lines frame)
+          rows (str/split-lines (frame-of w))
           tail (str/split-lines (status-and-tail w))]
       ;; 12 rows: 1 status + 10 tail lines, leaving 1 frame row
       (is (= 1 (count rows)))
       (is (= 11 (count tail)))
       (is (= "line 11" (last tail)))
       (is (str/includes? (first tail) "(clipped: try :mode :pixels)"))
-      (is (= 60 (count (str/replace (first rows) #"\x1b\[[0-9;]*m" "")))))))
+      (is (= 60 (count (first rows)))))))
 
 (deftest frame-cut-to-term-width
   (let [[t calls] (fake-term [])]
     (with-out-str
       (grid/with-session {:term t}
         (show [(apply str (repeat 60 "."))] {})))
-    (let [w (first (:writes @calls))
-          frame (subs w (+ (str/index-of w term/home) (count term/home))
-                      (str/index-of w term/clear-below))]
-      (is (= 40 (count (str/replace frame #"\x1b\[[0-9;]*m" "")))))))
+    (is (= 40 (count (frame-of (first (:writes @calls))))))))
 
 (deftest literal-opts-checked-at-load
   (reset! debug/settings (assoc @debug/settings :enabled? true))
@@ -225,3 +238,81 @@
     (is (some #(and % (str/includes? % "Invalid grid options")
                     (str/includes? % ":mode")) msgs)))
   (is (some? (macroexpand-1 '(aoc-clj-elf.grid/show g {:mode :pixels})))))
+
+(deftest literal-opts-error-has-file-and-line
+  (reset! debug/settings (assoc @debug/settings :enabled? true))
+  (let [form (with-meta '(aoc-clj-elf.grid/show g {:mode :pixel}) {:line 42})
+        e (try (macroexpand-1 form) nil (catch Exception e e))
+        msgs (keep ex-message (take-while some? (iterate ex-cause e)))]
+    (is (some #(re-find #"^\[[^\]]*:42\] Invalid grid options" %) msgs))))
+
+(deftest every-row-erases-to-end-of-line
+  (let [[t calls] (fake-term [])]
+    (with-out-str
+      (grid/with-session {:term t}
+        (show ["###" "###"] {})
+        (println "out")
+        (show ["#"] {})))
+    (let [w (second (:writes @calls))
+          lines (concat (str/split (frame-raw w) #"\n")
+                        (str/split-lines (status-and-tail-raw w)))]
+      (is (= 3 (count lines)))
+      (is (every? #(str/ends-with? % erase-line) lines)))))
+
+(deftest clipped-note-survives-narrow-term-and-long-info
+  (let [[t calls] (fake-term [])]
+    (with-out-str
+      (grid/with-session {:term t}
+        (show [(apply str (repeat 60 "."))] {:info (apply str (repeat 100 "x"))})))
+    (let [status (status-and-tail (first (:writes @calls)))]
+      (is (str/starts-with? status "step 1  (clipped: try :mode :pixels) · "))
+      (is (= 40 (count status))))))
+
+(deftest keys-help-last
+  (let [[t calls] (fake-term [])
+        t (assoc t :size (constantly [200 12]))]
+    (with-out-str
+      (grid/with-session {:term t}
+        (show ["."] {:info 1 :layers [{:points #{[9 0]} :char \G :label "g"}]})))
+    (is (= "step 1 · 1 · G g  [space] next  [c] continue  [q] stop showing"
+           (status-and-tail (first (:writes @calls)))))))
+
+(deftest one-step-is-singular
+  (let [[t _] (fake-term [])]
+    (is (= "Grid: 1 step shown\n"
+           (with-out-str (grid/with-session {:term t} (show ["#"] {})))))))
+
+(deftest body-exception-wins-over-leave-failure
+  (let [[t _] (fake-term [])
+        t (assoc t :leave! #(throw (ex-info "leave failed" {})))
+        e (try
+            (with-out-str
+              (grid/with-session {:term t}
+                (show ["#"] {})
+                (throw (ex-info "boom" {}))))
+            nil
+            (catch Exception e e))]
+    (is (= "boom" (ex-message e)))
+    (is (= ["leave failed"] (map ex-message (.getSuppressed ^Throwable e))))
+    (is (nil? (:term @grid/session)))))
+
+(deftest tail-expands-tabs
+  (let [[t calls] (fake-term [])]
+    (with-out-str
+      (grid/with-session {:term t}
+        (show ["#"] {})
+        (println "a\tb")
+        (show ["#"] {})))
+    (is (str/ends-with? (status-and-tail (second (:writes @calls))) "\na       b"))))
+
+(deftest tail-reads-only-the-end-of-the-capture
+  (let [[t calls] (fake-term [])]
+    (with-out-str
+      (grid/with-session {:term t}
+        (show ["#"] {})
+        (println (apply str (repeat 5000 "y")))
+        (println "one")
+        (println "two")
+        (show ["#"] {})))
+    ;; the long line starts before the scanned window, so it is not shown
+    (is (= ["one" "two"] (rest (str/split-lines (status-and-tail (second (:writes @calls)))))))))

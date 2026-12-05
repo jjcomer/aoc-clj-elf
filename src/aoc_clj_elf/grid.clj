@@ -39,6 +39,7 @@
 
 (def ^:private plain-width 80)
 (def ^:private max-tail 10)
+(def ^:private erase-line "\u001b[K")
 
 (defn end-session!
   "If a terminal session is active: leaves the alternate screen, stops
@@ -58,7 +59,8 @@
               (when (seq s)
                 (print s)
                 (when-not (str/ends-with? s "\n") (newline)))
-              (println (str "Grid: " (:step old) " steps shown"))
+              (println (str "Grid: " (:step old)
+                            (if (= 1 (:step old)) " step" " steps") " shown"))
               (flush)))))))
   nil)
 
@@ -70,16 +72,25 @@
     (reset! real-out out)
     (reset! capture-target nil)
     (swap! session assoc :term term)
-    (try
-      (binding [*out* (term/switch-writer out capture-target)
-                *err* (term/switch-writer err capture-target)]
-        (f))
-      (finally
-        (try
-          (end-session!)
-          (finally
-            (swap! session assoc :term nil)
-            (reset! real-out nil)))))))
+    (letfn [(end! []
+              (try
+                (end-session!)
+                (finally
+                  (swap! session assoc :term nil)
+                  (reset! real-out nil))))]
+      (let [result (try
+                     (binding [*out* (term/switch-writer out capture-target)
+                               *err* (term/switch-writer err capture-target)]
+                       (f))
+                     (catch Throwable body-error
+                       ;; keep the solution's own exception if ending fails too
+                       (try
+                         (end!)
+                         (catch Throwable end-error
+                           (.addSuppressed body-error end-error)))
+                       (throw body-error)))]
+        (end!)
+        result))))
 
 (defmacro with-session
   "Runs `body` with `:term` (nil for plain mode) as the session terminal.
@@ -101,13 +112,14 @@
 
 (defn- status-line
   [step opts {:keys [interactive? clipped? dropped width]}]
+  ;; notes come before info and legend so they survive the cut to width
   (let [s (str "step " step
+               (when clipped? "  (clipped: try :mode :pixels)")
+               (when (pos? dropped) (str "  (" dropped " points off screen)"))
                (when (contains? opts :info)
                  (str " · " (one-line (pr-str (:info opts)))))
                (apply str (map #(str " · " (one-line %)) (legend (:layers opts))))
-               (when interactive? "  [space] next  [c] continue  [q] stop showing")
-               (when clipped? "  (clipped: try :mode :pixels)")
-               (when (pos? dropped) (str "  (" dropped " points off screen)")))]
+               (when interactive? "  [space] next  [c] continue  [q] stop showing"))]
     (if (> (count s) width) (subs s 0 width) s)))
 
 ;; Drawing
@@ -123,11 +135,38 @@
                                      :width plain-width}))
     (flush)))
 
+(defn- expand-tabs
+  "Replaces tabs with spaces up to the next multiple of 8 columns"
+  [s]
+  (if-not (str/includes? s "\t")
+    s
+    (let [sb (StringBuilder.)]
+      (doseq [c s]
+        (if (= c \tab)
+          (dotimes [_ (- 8 (mod (.length sb) 8))] (.append sb \space))
+          (.append sb c)))
+      (str sb))))
+
+(defn- capture-end
+  "The last `size` chars of the capture buffer, starting at a line start"
+  [^java.io.StringWriter captured size]
+  (if-not captured
+    ""
+    ;; CharSequence: babashka only allows StringBuffer's methods through it
+    (let [^CharSequence buf (.getBuffer captured)
+          len (.length buf)
+          start (max 0 (- len size))
+          s (str (.subSequence buf start len))]
+      (if (or (zero? start) (= \newline (.charAt buf (dec start))))
+        s
+        (if-let [i (str/index-of s "\n")] (subs s (inc i)) "")))))
+
 (defn- tail-lines
-  "The last `n` non-empty captured lines, colour codes removed, cut to `cols`"
+  "The last `n` non-empty captured lines, colour codes removed, tabs
+  expanded, cut to `cols`. Only the end of the capture is read."
   [captured n cols]
-  (->> (str/split-lines (str captured))
-       (map #(str/replace % #"\u001b\[[0-9;]*m" ""))
+  (->> (str/split-lines (capture-end captured (* max-tail (inc cols))))
+       (map #(expand-tabs (str/replace % #"\u001b\[[0-9;]*m" "")))
        (remove str/blank?)
        (take-last n)
        (map #(if (> (count %) cols) (subs % 0 cols) %))))
@@ -145,9 +184,13 @@
                                              :ansi? true})
         status (status-line step opts {:interactive? true :clipped? clipped?
                                        :dropped (:dropped prepared) :width cols})]
-    (str term/sync-start term/home text term/clear-below
-         (when (seq text) "\n") status
-         (apply str (map #(str "\n" %) tail))
+    ;; every line erases to its end, so a narrower frame leaves nothing behind
+    (str term/sync-start term/home
+         (when (seq text)
+           (str/join "\n" (map #(str % erase-line) (str/split-lines text))))
+         term/clear-below
+         (when (seq text) "\n") status erase-line
+         (apply str (map #(str "\n" % erase-line) tail))
          term/sync-end)))
 
 (defn- wait-for-key
