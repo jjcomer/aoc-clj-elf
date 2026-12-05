@@ -4,8 +4,10 @@
                :extra-paths ["test"]
                :requires ([clojure.test :as t]
                           [aoc-clj-elf.core-test]
-                          [aoc-clj-elf.debug-test])
+                          [aoc-clj-elf.debug-test]
+                          [aoc-clj-elf.grid.shape-test])
                :task (let [{:keys [fail error]} (t/run-tests 'aoc-clj-elf.core-test
-                                                             'aoc-clj-elf.debug-test)]
+                                                             'aoc-clj-elf.debug-test
+                                                             'aoc-clj-elf.grid.shape-test)]
                        (when (pos? (+ fail error))
                          (System/exit 1)))}}}
