@@ -1,7 +1,18 @@
 (ns aoc-clj-elf.grid-test
   (:require [clojure.string :as str]
-            [clojure.test :refer [deftest is]]
-            [aoc-clj-elf.grid :as grid]))
+            [clojure.test :refer [deftest is use-fixtures]]
+            [aoc-clj-elf.debug :as debug]
+            [aoc-clj-elf.grid :as grid :refer [show]]
+            [aoc-clj-elf.grid.term :as term]))
+
+(use-fixtures :each
+  (fn [t]
+    (let [saved @debug/settings]
+      (try (t)
+           (finally
+             (reset! debug/settings saved)
+             (with-out-str (grid/end-session!))
+             (swap! grid/session assoc :term nil))))))
 
 (deftest render-strings
   (is (= "#.\n.#" (grid/render ["#." ".#"] {}))))
@@ -32,3 +43,185 @@
 
 (deftest ragged
   (is (= "ab  \nabcd" (grid/render ["ab" "abcd"] {}))))
+
+;; show and the session
+
+(defn- fake-term
+  "A term whose :read-key pops `keys` (then \\space). Returns [term calls]."
+  [keys]
+  (let [calls (atom {:writes [] :reads 0 :enter 0 :leave 0})
+        q (atom (vec keys))]
+    [{:write #(swap! calls update :writes conj %)
+      :read-key (fn []
+                  (swap! calls update :reads inc)
+                  (let [k (first @q)]
+                    (swap! q #(vec (rest %)))
+                    (or k \space)))
+      :key-ready? (constantly false)
+      :size (constantly [40 12])
+      :enter! #(swap! calls update :enter inc)
+      :leave! #(swap! calls update :leave inc)}
+     calls]))
+
+(defn- status-and-tail
+  "The text after the frame in a frame write: status line then captured tail"
+  [w]
+  (let [after (subs w (+ (str/index-of w term/clear-below) (count term/clear-below)))]
+    (str/replace (subs after 0 (str/index-of after term/sync-end)) #"^\n" "")))
+
+(deftest disabled-show-is-bare-form
+  (reset! debug/settings (assoc @debug/settings :enabled? false))
+  (is (= 'g (macroexpand-1 '(aoc-clj-elf.grid/show g {})))))
+
+(deftest show-returns-grid
+  (let [out (with-out-str (is (= ["#"] (show ["#"] {}))))]
+    (is (str/includes? out "#"))
+    (is (str/includes? out "step 1"))))
+
+(deftest plain-mode-doesnt-wait
+  (let [out (with-out-str (dotimes [_ 3] (show ["#"] {})))]
+    (is (= ["#" "step 1" "#" "step 2" "#" "step 3"] (str/split-lines out)))))
+
+(deftest plain-status-has-info-legend-and-dropped
+  (let [out (with-out-str
+              (show ["."] {:info {:dir :up}
+                           :layers [{:points #{[0 0]} :char \^ :label "guard"}
+                                    {:points #{[0 0]} :char (constantly \X) :label "seen"}
+                                    {:points #{[500 0]}}]}))]
+    (is (str/includes? out "step 1 · {:dir :up} · ^ guard · seen  (1 points off screen)"))
+    (is (not (str/includes? out "[space]")))))
+
+(deftest interactive-steps-and-redraws
+  (let [[t calls] (fake-term [\space \space])]
+    (with-out-str
+      (grid/with-session {:term t}
+        (show ["#"] {})
+        (show ["#"] {})))
+    (let [{:keys [writes enter reads]} @calls]
+      (is (= 1 enter))
+      (is (= 2 (count writes) reads))
+      (is (every? #(str/starts-with? % term/sync-start) writes))
+      (is (every? #(str/includes? % term/home) writes))
+      (is (str/includes? (second writes) "step 2"))
+      ;; the keys help is cut at the term's 40 columns
+      (is (str/includes? (second writes) "step 2  [space] next  [c] continue  [q]")))))
+
+(deftest q-stops-showing
+  (let [[t calls] (fake-term [\q])]
+    (with-out-str
+      (grid/with-session {:term t}
+        (dotimes [_ 3] (show ["#"] {}))
+        (is (= 1 (count (:writes @calls))))
+        (grid/end-session!)
+        (show ["#"] {})))
+    (let [{:keys [writes enter leave]} @calls]
+      (is (= 2 (count writes)))
+      (is (str/includes? (second writes) "step 1"))
+      (is (= 2 enter leave)))))
+
+(deftest continue-mode
+  (let [[t calls] (fake-term [\c])]
+    (with-out-str
+      (grid/with-session {:term t}
+        (dotimes [_ 3] (show ["#"] {}))))
+    (is (= 3 (count (:writes @calls))))
+    (is (= 1 (:reads @calls)))))
+
+(deftest key-while-continuing-returns-to-stepping
+  (let [[t calls] (fake-term [\c \x])
+        ready (atom true)
+        t (assoc t :key-ready? #(deref ready))]
+    (with-out-str
+      (grid/with-session {:term t}
+        (show ["#"] {})
+        (show ["#"] {})
+        (reset! ready false)
+        (show ["#"] {})))
+    ;; c, then x read while continuing, then a blocking read on the third
+    (is (= 3 (:reads @calls)))))
+
+(deftest capture-and-replay
+  (let [[t calls] (fake-term [])
+        out (with-out-str
+              (grid/with-session {:term t}
+                (show ["#"] {})
+                (println "hello")
+                (binding [*out* *err*] (println "warn"))
+                (show ["#"] {})))
+        writes (:writes @calls)]
+    (is (str/includes? (status-and-tail (second writes)) "hello\nwarn"))
+    (is (not (str/includes? (first writes) "hello")))
+    (is (= "hello\nwarn\nGrid: 2 steps shown\n" out))))
+
+(deftest exception-restores
+  (let [[t calls] (fake-term [])
+        out (java.io.StringWriter.)]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"boom"
+                          (binding [*out* out]
+                            (grid/with-session {:term t}
+                              (show ["#"] {})
+                              (println "before")
+                              (throw (ex-info "boom" {}))))))
+    (is (= 1 (:leave @calls)))
+    (is (= "before\nGrid: 1 steps shown\n" (str out)))
+    (is (nil? (:term @grid/session)))
+    (is (false? (:active? @grid/session)))))
+
+(deftest plain-session-prints-no-count
+  (is (= "#\nstep 1\n" (with-out-str (grid/with-session {:term nil} (show ["#"] {}))))))
+
+(deftest end-session-safe-any-time
+  (is (= "" (with-out-str (grid/end-session!) (grid/end-session!)))))
+
+(deftest long-info-one-line
+  (let [[t calls] (fake-term [])
+        info (apply str (take 500 (cycle "abcd\nefg")))]
+    (with-out-str
+      (grid/with-session {:term t}
+        (show ["#"] {:info info})))
+    (let [status (status-and-tail (first (:writes @calls)))]
+      (is (str/starts-with? status "step 1 · "))
+      (is (not (str/includes? status "\n")))
+      (is (<= (count status) 40)))))
+
+(deftest frame-fits-term-with-tail
+  (let [[t calls] (fake-term [])
+        t (assoc t :size (constantly [100 12]))
+        big (vec (repeat 30 (apply str (repeat 60 "."))))]
+    (with-out-str
+      (grid/with-session {:term t}
+        (show ["#"] {})
+        (dotimes [i 12] (println "line" i))
+        (show big {})))
+    (let [w (second (:writes @calls))
+          frame (subs w (+ (str/index-of w term/home) (count term/home))
+                      (str/index-of w term/clear-below))
+          rows (str/split-lines frame)
+          tail (str/split-lines (status-and-tail w))]
+      ;; 12 rows: 1 status + 10 tail lines, leaving 1 frame row
+      (is (= 1 (count rows)))
+      (is (= 11 (count tail)))
+      (is (= "line 11" (last tail)))
+      (is (str/includes? (first tail) "(clipped: try :mode :pixels)"))
+      (is (= 60 (count (str/replace (first rows) #"\x1b\[[0-9;]*m" "")))))))
+
+(deftest frame-cut-to-term-width
+  (let [[t calls] (fake-term [])]
+    (with-out-str
+      (grid/with-session {:term t}
+        (show [(apply str (repeat 60 "."))] {})))
+    (let [w (first (:writes @calls))
+          frame (subs w (+ (str/index-of w term/home) (count term/home))
+                      (str/index-of w term/clear-below))]
+      (is (= 40 (count (str/replace frame #"\x1b\[[0-9;]*m" "")))))))
+
+(deftest literal-opts-checked-at-load
+  (reset! debug/settings (assoc @debug/settings :enabled? true))
+  ;; the JVM compiler wraps macro exceptions, so look down the cause chain
+  (let [e (try (macroexpand-1 '(aoc-clj-elf.grid/show g {:mode :pixel}))
+               nil
+               (catch Exception e e))
+        msgs (map ex-message (take-while some? (iterate ex-cause e)))]
+    (is (some #(and % (str/includes? % "Invalid grid options")
+                    (str/includes? % ":mode")) msgs)))
+  (is (some? (macroexpand-1 '(aoc-clj-elf.grid/show g {:mode :pixels})))))
