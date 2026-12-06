@@ -152,6 +152,23 @@ Layers are usually built inline from the loop's state:
                        :info {:step i :dir dir}))
 ```
 
+### Border (added after review, approved by the user)
+
+- `:border` (boolean) draws a box around the grid's real edge so it is easy to
+  see where the grid ends. It **defaults to on for `show`** and off for
+  `render` (so `render` output stays plain for tests); `:border false` turns it
+  off in `show`, `:border true` turns it on in `render`
+- Character mode: `┌─┐│└┘` in a dim colour (plain `+-|` style box characters
+  are not used; the Unicode box is fine in Ghostty). Pixel mode: a 1-cell frame
+  in a distinct colour
+- The border sits between the grid and the shaded outside area, taking one
+  row/column on each side: layer points outside the grid are drawn beyond the
+  border, so a point one step past the right edge appears just right of the
+  line
+- The border counts toward fitting the screen and is clipped like the rest of
+  the frame
+- An empty grid (no grid bounds, only layer points) has no border
+
 ### Two modes
 
 - **Character mode** (default, `:mode :chars`): one terminal cell per grid cell,
