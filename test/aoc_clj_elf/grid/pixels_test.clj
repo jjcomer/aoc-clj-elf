@@ -98,8 +98,9 @@
           r 23]
       (is (str/starts-with? w (str term/sync-start term/home "\u001b_Ga=d")))
       (is (str/includes? w "c=46,r=23"))
-      (is (str/includes? w (str "\u001b[" (inc r) ";1H" "step 1")))
-      (is (str/ends-with? w (str term/clear-below term/sync-end))))))
+      ;; below the image: clear the rest of the screen, then the status line
+      (is (str/includes? w (str "\u001b[" (inc r) ";1H" term/clear-below "\u001b[K" "step 1")))
+      (is (str/ends-with? w term/sync-end)))))
 
 (deftest pixel-colour-fn-must-be-valid
   (let [opts {:color (constantly :purple)}]
@@ -128,3 +129,15 @@
       (is (some? w))
       (is (not (str/includes? (str w) "\u001b_G")))
       (is (str/includes? (str w) "step 1  (too large for pixels)")))))
+
+(deftest pixel-image-sized-before-tail
+  (let [writes (atom [])
+        t {:write #(swap! writes conj %) :read-key (constantly \space)
+           :key-ready? (constantly false) :size (constantly [80 24])
+           :enter! (constantly nil) :leave! (constantly nil)}]
+    (with-out-str
+      (grid/with-session {:term t}
+        (grid/show* ["##" "#."] {:mode :pixels})
+        (println "hello")
+        (grid/show* ["##" "#."] {:mode :pixels})))
+    (is (str/includes? (second @writes) "c=46,r=23"))))

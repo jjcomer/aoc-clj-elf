@@ -73,7 +73,9 @@
 ;; show and the session
 
 (defn- fake-term
-  "A term whose :read-key pops `keys` (then \\space). Returns [term calls]."
+  "A term whose :read-key pops `keys` (then \\space). Returns [term calls].
+  `::queue` holds the keys not read yet; `queued-ready` makes :key-ready?
+  report them like a real terminal."
   [keys]
   (let [calls (atom {:writes [] :reads 0 :enter 0 :leave 0})
         q (atom (vec keys))]
@@ -86,8 +88,14 @@
       :key-ready? (constantly false)
       :size (constantly [40 12])
       :enter! #(swap! calls update :enter inc)
-      :leave! #(swap! calls update :leave inc)}
+      :leave! #(swap! calls update :leave inc)
+      ::queue q}
      calls]))
+
+(defn- queued-ready
+  "`t` with :key-ready? true while keys are queued"
+  [t]
+  (assoc t :key-ready? #(boolean (seq @(::queue t)))))
 
 (def ^:private erase-line "\u001b[K")
 
@@ -172,14 +180,14 @@
     (is (= 1 (:reads @calls)))))
 
 (deftest key-while-continuing-returns-to-stepping
-  (let [[t calls] (fake-term [\c \x])
-        ready (atom true)
-        t (assoc t :key-ready? #(deref ready))]
+  (let [[t calls] (fake-term [\c])
+        t (queued-ready t)]
     (with-out-str
       (grid/with-session {:term t}
         (show ["#"] {})
+        ;; a key pressed while continuing
+        (swap! (::queue t) conj \x)
         (show ["#"] {})
-        (reset! ready false)
         (show ["#"] {})))
     ;; c, then x read while continuing, then a blocking read on the third
     (is (= 3 (:reads @calls)))))
@@ -231,28 +239,82 @@
 (deftest frame-fits-term-with-tail
   (let [[t calls] (fake-term [])
         t (assoc t :size (constantly [100 12]))
-        big (vec (repeat 30 (apply str (repeat 60 "."))))]
+        big (vec (repeat 30 (apply str (repeat 60 "."))))
+        small (vec (repeat 3 "..."))]
     (with-out-str
       (grid/with-session {:term t}
         (show ["#"] {})
         (dotimes [i 12] (println "line" i))
-        (show big {})))
-    (let [w (second (:writes @calls))
+        (show big {})
+        (show small {})))
+    ;; the grid is sized first: 11 rows + status, no room for the tail
+    (let [w (nth (:writes @calls) 1)
           rows (str/split-lines (frame-of w))
           tail (str/split-lines (status-and-tail w))]
-      ;; 12 rows: 1 status + 10 tail lines, leaving 1 frame row
-      (is (= 1 (count rows)))
-      (is (= 11 (count tail)))
-      (is (= "line 11" (last tail)))
+      (is (= 11 (count rows)))
+      (is (= 1 (count tail)))
       (is (str/includes? (first tail) "(clipped: try :mode :pixels)"))
-      (is (= 60 (count (first rows)))))))
+      (is (= 60 (count (first rows)))))
+    ;; a 3-row grid leaves 12 - 1 - 3 = 8 rows for the tail
+    (let [w (nth (:writes @calls) 2)
+          tail (str/split-lines (status-and-tail w))]
+      (is (= 3 (count (str/split-lines (frame-of w)))))
+      (is (= 9 (count tail)))
+      (is (= "line 11" (last tail))))))
+
+(deftest output-does-not-take-rows-from-grid
+  (let [[t calls] (fake-term [])
+        g (vec (repeat 11 "."))]
+    (with-out-str
+      (grid/with-session {:term t}
+        (show ["#"] {})
+        (println "hello")
+        (show g {})))
+    (let [w (second (:writes @calls))]
+      (is (= 11 (count (str/split-lines (frame-of w)))))
+      (is (not (str/includes? w "clipped"))))))
+
+(deftest plain-session-leaves-out-alone
+  (let [outer-out *out*
+        outer-err *err*]
+    (is (true? (grid/with-session {:term nil}
+                 (and (identical? *out* outer-out) (identical? *err* outer-err)))))))
+
+(deftest q-leaves-screen-at-once
+  (let [[t calls] (fake-term [\space \q])
+        seen (atom nil)
+        out (with-out-str
+              (grid/with-session {:term t}
+                (show ["#"] {})
+                (println "before")
+                (show ["#"] {})
+                ;; q: the screen is restored and output flows again
+                (reset! seen (select-keys @calls [:leave :writes]))
+                (println "after")
+                (show ["#"] {})))]
+    (is (= 1 (:leave @seen)))
+    (is (= 2 (count (:writes @seen))))
+    (is (= 2 (count (:writes @calls))))
+    (is (= 1 (:leave @calls)))
+    (is (= "before\nafter\nGrid: 2 steps shown\n" out))))
+
+(deftest arrow-key-is-one-key
+  (let [[t calls] (fake-term [\u001b \[ \A])
+        t (queued-ready t)]
+    (with-out-str
+      (grid/with-session {:term t}
+        (show ["#"] {})
+        (swap! (::queue t) conj \q)
+        (dotimes [_ 2] (show ["#"] {}))))
+    ;; ESC [ A is one step, then q stops
+    (is (= 2 (count (:writes @calls))))))
 
 (deftest frame-cut-to-term-width
   (let [[t calls] (fake-term [])]
     (with-out-str
       (grid/with-session {:term t}
         (show [(apply str (repeat 60 "."))] {})))
-    (is (= 40 (count (frame-of (first (:writes @calls))))))))
+    (is (= [40] (map count (str/split-lines (frame-of (first (:writes @calls)))))))))
 
 (deftest literal-opts-checked-at-load
   (reset! debug/settings (assoc @debug/settings :enabled? true))
@@ -272,7 +334,7 @@
         msgs (keep ex-message (take-while some? (iterate ex-cause e)))]
     (is (some #(re-find #"^\[[^\]]*:42\] Invalid grid options" %) msgs))))
 
-(deftest every-row-erases-to-end-of-line
+(deftest every-row-erases-first
   (let [[t calls] (fake-term [])]
     (with-out-str
       (grid/with-session {:term t}
@@ -283,7 +345,19 @@
           lines (concat (str/split (frame-raw w) #"\n")
                         (str/split-lines (status-and-tail-raw w)))]
       (is (= 3 (count lines)))
-      (is (every? #(str/ends-with? % erase-line) lines)))))
+      ;; nothing stale: every line is erased before it is drawn
+      (is (every? #(str/starts-with? % erase-line) lines)))))
+
+(deftest full-width-row-keeps-last-column
+  (let [[t calls] (fake-term [])
+        row (str (apply str (repeat 39 ".")) "X")]
+    (with-out-str
+      (grid/with-session {:term t}
+        (show [row] {})))
+    (let [w (first (:writes @calls))]
+      ;; no erase right after a full-width row (it would hit the last column)
+      (is (not (str/includes? w (str "X" erase-line))))
+      (is (not (str/includes? w (str "X" term/clear-below)))))))
 
 (deftest clipped-note-survives-narrow-term-and-long-info
   (let [[t calls] (fake-term [])]

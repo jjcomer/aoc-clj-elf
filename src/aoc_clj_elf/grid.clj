@@ -24,11 +24,12 @@
 ;; Session
 
 (defonce ^{:doc "Stepping state. `:term` nil means plain mode (frames printed
-  to *out*, no waiting). `:captured` is the StringWriter holding *out*/*err*
-  while a terminal session is active."}
+  to *out*, no waiting). `:active?` is true while the alternate screen is up,
+  `:entered?` once it has been up this part. `:captured` is the StringWriter
+  holding *out*/*err* while the screen is up."}
   session
-  (atom {:term nil :active? false :step 0 :stopped? false :continuing? false
-         :captured nil}))
+  (atom {:term nil :active? false :entered? false :step 0 :stopped? false
+         :continuing? false :captured nil}))
 
 (defonce ^:private capture-target
   ;; Shared by the switch writers bound in `with-session`: nil writes through
@@ -42,27 +43,39 @@
 (def ^:private max-tail 10)
 (def ^:private erase-line "\u001b[K")
 
+(defn- leave-screen!
+  "Leaves the alternate screen, stops capturing, and prints what was captured
+  to the real output"
+  [term captured]
+  (try
+    ((:leave! term))
+    (finally
+      (reset! capture-target nil)
+      (let [s (str captured)]
+        (when (seq s)
+          (binding [*out* (or @real-out *out*)]
+            (print s)
+            (when-not (str/ends-with? s "\n") (newline))
+            (flush)))))))
+
 (defn end-session!
-  "If a terminal session is active: leaves the alternate screen, stops
-  capturing, and prints the captured output and `Grid: N steps shown` to the
-  real output. Always resets the step count and the stopped/continuing state.
+  "If a terminal session was used: leaves the alternate screen if it is still
+  up, prints the captured output, then `Grid: N steps shown` to the real
+  output. Always resets the step count and the stopped/continuing state.
   Safe to call any time."
   []
   (let [[old] (swap-vals! session assoc :step 0 :stopped? false
-                          :continuing? false :active? false :captured nil)]
-    (when (:active? old)
+                          :continuing? false :active? false :entered? false
+                          :captured nil)]
+    (when (or (:active? old) (:entered? old))
       (try
-        ((:leave! (:term old)))
+        (when (:active? old)
+          (leave-screen! (:term old) (:captured old)))
         (finally
-          (reset! capture-target nil)
-          (let [s (str (:captured old))]
-            (binding [*out* (or @real-out *out*)]
-              (when (seq s)
-                (print s)
-                (when-not (str/ends-with? s "\n") (newline)))
-              (println (str "Grid: " (:step old)
-                            (if (= 1 (:step old)) " step" " steps") " shown"))
-              (flush)))))))
+          (binding [*out* (or @real-out *out*)]
+            (println (str "Grid: " (:step old)
+                          (if (= 1 (:step old)) " step" " steps") " shown"))
+            (flush))))))
   nil)
 
 (defn call-with-session
@@ -80,8 +93,11 @@
                   (swap! session assoc :term nil)
                   (reset! real-out nil))))]
       (let [result (try
-                     (binding [*out* (term/switch-writer out capture-target)
-                               *err* (term/switch-writer err capture-target)]
+                     (if term
+                       (binding [*out* (term/switch-writer out capture-target)
+                                 *err* (term/switch-writer err capture-target)]
+                         (f))
+                       ;; plain mode never captures: leave *out* as it is
                        (f))
                      (catch Throwable body-error
                        ;; keep the solution's own exception if ending fails too
@@ -95,7 +111,7 @@
 
 (defmacro with-session
   "Runs `body` with `:term` (nil for plain mode) as the session terminal.
-  *out* and *err* are captured while a grid is on screen. Afterwards the
+  With a terminal, *out* and *err* are captured while a grid is on screen. Afterwards the
   terminal is restored and captured output printed (see `end-session!`), also
   when `body` throws."
   [opts & body]
@@ -183,40 +199,61 @@
       {:text (pixels/kitty image {:cols c :rows r}) :rows r})))
 
 (defn- frame-write
-  "The text for one frame: the grid sized to the terminal, the status line,
-  and the last captured lines that fit (leaving the grid at least one row)"
+  "The text for one frame: the grid sized to the terminal (leaving a row for
+  the status line), the status line, then as many of the last captured lines
+  as fit below. Every line is erased before it is drawn, so nothing stale is
+  left and a full-width row keeps its last column."
   [step grid opts term captured]
   (let [[cols rows] ((:size term))
-        tail (tail-lines captured (min max-tail (max 0 (- rows 2))) cols)
-        avail-rows (max 1 (- rows 1 (count tail)))
         prepared (frame/prepare grid opts)
-        too-large? (and (= :pixels (:mode opts)) (:bounds prepared)
-                        (pixels/too-large? (:bounds prepared)))
+        bounds (:bounds prepared)
+        max-rows (max 0 (- rows 1))
+        too-large? (boolean (and (= :pixels (:mode opts)) bounds
+                                 (pixels/too-large? bounds)))
+        image (when (and (= :pixels (:mode opts)) (not too-large?))
+                (pixel-frame prepared opts cols (max 1 max-rows)))
+        frame-rows (cond
+                     image (:rows image)
+                     bounds (let [[_ y0 _ y1] bounds] (min (inc (- y1 y0)) max-rows))
+                     :else 0)
+        tail (tail-lines captured (min max-tail (max 0 (- rows 1 frame-rows))) cols)
         status (fn [clipped?]
                  (status-line step opts {:interactive? true :clipped? clipped?
                                          :too-large? too-large?
                                          :dropped (:dropped prepared) :width cols}))
-        tail-str (apply str (map #(str "\n" % erase-line) tail))]
-    (if-let [{img :text img-rows :rows}
-             (when (and (= :pixels (:mode opts)) (not too-large?))
-               (pixel-frame prepared opts cols avail-rows))]
+        tail-str (apply str (map #(str "\n" erase-line %) tail))]
+    (if image
       ;; the image doesn't move the cursor: put it under the image by hand
-      (str term/sync-start term/home img
-           "\u001b[" (inc img-rows) ";1H"
-           (status false) erase-line tail-str
-           term/clear-below term/sync-end)
+      (str term/sync-start term/home (:text image)
+           "\u001b[" (inc (:rows image)) ";1H"
+           term/clear-below erase-line (status false) tail-str
+           term/sync-end)
       (let [{:keys [text clipped?]} (frame/text prepared opts
                                                 {:max-width cols
-                                                 :max-height (max 0 (- rows 1 (count tail)))
+                                                 :max-height frame-rows
                                                  :ansi? true})]
-        ;; every line erases to its end, so a narrower frame leaves nothing behind
         (str term/sync-start term/home
              (when (seq text)
-               (str/join "\n" (map #(str % erase-line) (str/split-lines text))))
-             term/clear-below
-             (when (seq text) "\n") (status clipped?) erase-line
+               (str (str/join "\n" (map #(str erase-line %) (str/split-lines text)))
+                    "\n"))
+             term/clear-below erase-line (status clipped?)
              tail-str
              term/sync-end)))))
+
+(defn- read-key
+  "Reads a key, then drops any bytes already waiting (the rest of an arrow
+  key's escape sequence), so one key press is one key"
+  [term]
+  (let [k ((:read-key term))]
+    (while ((:key-ready? term)) ((:read-key term)))
+    k))
+
+(defn- stop-showing!
+  "`q`: restores the screen now and stops showing until the part ends"
+  [term]
+  (let [[old] (swap-vals! session assoc :stopped? true :active? false :captured nil)]
+    (when (:active? old)
+      (leave-screen! term (:captured old)))))
 
 (defn- wait-for-key
   "Continuing: sleeps `:delay-ms` and goes back to stepping if a key was
@@ -226,18 +263,18 @@
     (let [delay (or (:delay-ms opts) 0)]
       (when (pos? delay) (Thread/sleep (long delay)))
       (when ((:key-ready? term))
-        ((:read-key term))
+        (read-key term)
         (swap! session assoc :continuing? false)))
-    (case ((:read-key term))
+    (case (read-key term)
       \c (swap! session assoc :continuing? true)
-      \q (swap! session assoc :stopped? true)
+      \q (stop-showing! term)
       nil)))
 
 (defn- show-interactive [step grid opts term]
   (when-not (:active? @session)
     ((:enter! term))
     (let [sw (java.io.StringWriter.)]
-      (swap! session assoc :active? true :captured sw)
+      (swap! session assoc :active? true :entered? true :captured sw)
       (reset! capture-target sw)))
   ((:write term) (frame-write step grid opts term (:captured @session)))
   (wait-for-key term opts))
