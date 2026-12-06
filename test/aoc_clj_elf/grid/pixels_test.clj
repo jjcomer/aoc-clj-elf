@@ -47,6 +47,27 @@
         {:keys [bytes]} (pixels/rgb-bytes (frame/prepare ["#"] {:layers [{:points #{[2 0]} :color :red}]}) opts)]
     (is (= [20 20 50] (subvec (ubytes bytes) 3 6)))))
 
+(deftest border-ring
+  (let [opts {:border true}
+        {:keys [bytes width height]} (pixels/rgb-bytes (frame/prepare ["#"] opts) opts)
+        px (partition 3 (ubytes bytes))
+        ring [110 110 130]]
+    (is (= [3 3] [width height]))
+    (is (= [255 255 255] (nth px 4)))
+    (is (= (assoc (vec (repeat 9 ring)) 4 [255 255 255]) (mapv vec px)))))
+
+(deftest border-gap-is-outside
+  (let [opts {:border true :layers [{:points #{[1 0]} :color :red}]}
+        {:keys [bytes width height]} (pixels/rgb-bytes (frame/prepare ["#"] opts) opts)
+        px (mapv vec (partition 3 (ubytes bytes)))]
+    (is (= [4 3] [width height]))
+    (is (= [20 20 50] (nth px 3)))
+    (is (= (frame/rgb :red) (nth px 7)))))
+
+(deftest too-large-counts-border
+  (is (false? (pixels/too-large? [2000 2000])))
+  (is (true? (pixels/too-large? [2002 2002]))))
+
 (defn- unkitty [s]
   (let [chunks (map second (re-seq #"\u001b_G[^;\u001b]*;([^\u001b]*)\u001b\\" s))
         raw (.decode (java.util.Base64/getDecoder) ^String (apply str chunks))
@@ -81,7 +102,7 @@
   (is (every? pos? (pixels/fit [1000 1] [80 24]))))
 
 (deftest plain-pixels-falls-back-to-text
-  (is (str/starts-with? (with-out-str (grid/show* ["#"] {:mode :pixels})) "#\n")))
+  (is (str/starts-with? (with-out-str (grid/show* ["#"] {:mode :pixels})) "┌─┐\n│#│\n")))
 
 (deftest interactive-pixels-write
   (let [writes (atom [])

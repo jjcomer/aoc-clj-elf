@@ -241,8 +241,17 @@ Show what moves with `:layers`, drawn over the grid in order (later layers win).
 Options:
 
 * `:coords :row-col` reads points, `:cell` and `:bounds` as `[row col]`
-* `:char` and `:color` (functions of the cell value) style the base grid. Colours are `:red :green :yellow :blue :magenta :cyan :white :grey` (or `:gray`) `:black :orange` or `[r g b]` (0-255); a `:color` function returning anything else is an error naming the value
+* `:char` and `:color` (functions of the cell value) style the base grid. Colours are `:red :green :yellow :blue :magenta :cyan :white :grey` (or `:gray`) `:black :orange` or `[r g b]` (numbers 0-255, rounded); a `:color` function returning anything else is an error naming the value
 * `:mode :pixels` draws an image, one pixel per cell, scaled to fit the terminal: use it for grids that don't fit as characters. `:char` is ignored; colours come from `:color` and the layers
+* `:border` boxes the grid in grey `┌─┐│└┘` (a ring of grey pixels in pixel mode) so you can see where it ends; layer points outside the grid are drawn beyond the box. On by default in `show`, off by default in `render`; `:border false` turns it off, `:border true` turns it on:
+
+  ```clojure
+  (grid/render ["ab" "cd"] {:border true})
+  ;; ┌──┐
+  ;; │ab│
+  ;; │cd│
+  ;; └──┘
+  ```
 * `:delay-ms` slows down continue mode
 * Mistakes in the options are reported with a message naming the key; literal options are checked when the solution loads
 
@@ -303,6 +312,7 @@ Run the library's tests with `bb test`.
 ### 0.5.0
 * New `grid/show` macro for watching grids: draw a grid with layers (the guard, visited cells, ...) and step through a loop with the keyboard under `bb aoc solve --debug` / `bb aoc test --debug`. Needs Ghostty or a terminal inside it. Without `--debug` the calls are removed when the solution loads
 * `:mode :pixels` draws big grids as an image
+* `show` draws a border around the grid (`:border false` to turn it off; `:border true` adds it to `render`)
 * Output printed while a grid is on screen is captured and shown under it, then printed in full afterwards
 * `grid/render` returns a grid as a string
 * New solution files require `grid`

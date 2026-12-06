@@ -206,15 +206,15 @@
   [step grid opts term captured]
   (let [[cols rows] ((:size term))
         prepared (frame/prepare grid opts)
-        bounds (:bounds prepared)
+        size (frame/size prepared opts)
         max-rows (max 0 (- rows 1))
-        too-large? (boolean (and (= :pixels (:mode opts)) bounds
-                                 (pixels/too-large? bounds)))
+        too-large? (boolean (and (= :pixels (:mode opts)) size
+                                 (pixels/too-large? size)))
         image (when (and (= :pixels (:mode opts)) (not too-large?))
                 (pixel-frame prepared opts cols (max 1 max-rows)))
         frame-rows (cond
                      image (:rows image)
-                     bounds (let [[_ y0 _ y1] bounds] (min (inc (- y1 y0)) max-rows))
+                     size (min (second size) max-rows)
                      :else 0)
         tail (tail-lines captured (min max-tail (max 0 (- rows 1 frame-rows))) cols)
         status (fn [clipped?]
@@ -240,12 +240,16 @@
              tail-str
              term/sync-end)))))
 
+(def ^:private esc-char (char 27))
+
 (defn- read-key
-  "Reads a key, then drops any bytes already waiting (the rest of an arrow
-  key's escape sequence), so one key press is one key"
+  "Reads a key. After ESC, drops any bytes already waiting (the rest of an
+  arrow key's escape sequence), so one key press is one key; other keys
+  typed ahead are left to count one each."
   [term]
   (let [k ((:read-key term))]
-    (while ((:key-ready? term)) ((:read-key term)))
+    (when (= esc-char k)
+      (while ((:key-ready? term)) ((:read-key term))))
     k))
 
 (defn- stop-showing!
@@ -281,11 +285,12 @@
 
 (defn show*
   "Runtime of `show`: draws `grid` and, with a session terminal, waits for a
-  key. Returns nil."
+  key. `:border` defaults to true here. Returns nil."
   [grid opts]
   (when-not (:stopped? @session)
-    (let [{:keys [step term]} (swap! session update :step inc)]
-      (spec/check-opts! opts)
+    (let [{:keys [step term]} (swap! session update :step inc)
+          opts (cond-> (spec/check-opts! opts)
+                 (not (contains? opts :border)) (assoc :border true))]
       (if term
         (show-interactive step grid opts term)
         (show-plain step grid opts))))
@@ -296,7 +301,8 @@
   session (`bb aoc solve --debug`) it waits for a key: space/enter next, `c`
   continue, `q` stop showing. Otherwise prints the frame to *out*. When
   debugging is off as the code is loaded, expands to just `grid`. Literal
-  options are checked when the code is loaded."
+  options are checked when the code is loaded. The grid is boxed unless
+  `:border false`."
   [grid opts]
   (if-not (:enabled? @debug/settings)
     grid

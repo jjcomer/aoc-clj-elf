@@ -7,13 +7,13 @@
   #{:red :green :yellow :blue :magenta :cyan :white :grey :gray :black :orange})
 
 (def ^:private opt-keys
-  #{:bounds :cell :char :color :coords :mode :info :delay-ms :layers})
+  #{:bounds :cell :char :color :coords :mode :info :delay-ms :layers :border})
 
 (def ^:private layer-keys #{:points :char :color :label})
 
 (s/def ::point (s/tuple int? int?))
-(s/def ::rgb (s/and (s/tuple int? int? int?)
-                    (fn [v] (every? #(<= 0 % 255) v))))
+(s/def ::rgb (s/and (s/tuple number? number? number?)
+                    (fn [v] (every? #(<= 0 (Math/round (double %)) 255) v))))
 (s/def ::colour (s/or :named colour-names :rgb ::rgb))
 
 
@@ -25,6 +25,7 @@
 (s/def :opts/mode #{:chars :pixels})
 (s/def :opts/info any?)
 (s/def :opts/delay-ms nat-int?)
+(s/def :opts/border boolean?)
 (s/def :opts/layers (s/coll-of (s/nilable ::layer) :kind sequential?))
 
 (s/def :layer/char (s/or :char char? :string string? :fn fn?))
@@ -33,10 +34,10 @@
 (s/def ::layer (s/keys :opt-un [:layer/char :layer/label]))
 (s/def ::opts (s/keys :opt-un [:opts/bounds :opts/cell :opts/char :opts/color
                                :opts/coords :opts/mode :opts/info :opts/delay-ms
-                               :opts/layers]))
+                               :opts/layers :opts/border]))
 
 (def ^:private colour-text
-  "a colour: one of :red :green :yellow :blue :magenta :cyan :white :grey (or :gray) :black :orange, or [r g b] with ints 0-255")
+  "a colour: one of :red :green :yellow :blue :magenta :cyan :white :grey (or :gray) :black :orange, or [r g b] with numbers 0-255")
 
 (defn- expected [in]
   (let [layer? (some number? in)
@@ -50,6 +51,7 @@
       :coords "one of :xy, :row-col"
       :mode "one of :chars, :pixels"
       :delay-ms "a non-negative integer"
+      :border "true or false"
       :layers "a sequence of layer maps (nil entries are skipped)"
       :points "a point [x y] (two ints)"
       :points-coll "a collection of points [x y] (two ints), a map of [x y] to value, or nil"

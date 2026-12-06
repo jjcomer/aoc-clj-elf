@@ -22,6 +22,11 @@
 
 (deftest rgb
   (is (= [1 2 3] (frame/rgb [1 2 3])))
+  (is (= [128 0 0] (frame/rgb [127.6 0 0])))
+  (is (= [255 0 1] (frame/rgb [255.4 0 1/2])))
+  (is (thrown? clojure.lang.ExceptionInfo (frame/rgb [256.4 0 0])))
+  (is (thrown? clojure.lang.ExceptionInfo (frame/rgb [-0.6 0 0])))
+  (is (thrown? clojure.lang.ExceptionInfo (frame/rgb [1 2 "3"])))
   (is (vector? (frame/rgb :red)))
   (is (not= (frame/rgb :grey) (frame/rgb :black))))
 
@@ -32,6 +37,22 @@
     (is (true? (:clipped? r)))
     (is (false? (:clipped? (frame/text (frame/prepare g {}) {}
                                        {:max-width 5 :max-height 5 :ansi? false}))))))
+
+(deftest clip-with-border
+  (let [g (vec (repeat 5 "abcde"))
+        opts {:border true}
+        r (frame/text (frame/prepare g opts) opts {:max-width 4 :max-height 3 :ansi? false})]
+    (is (= "┌───\n│abc\n│abc" (:text r)))
+    (is (= [4 4 4] (map count (str/split-lines (:text r)))))
+    (is (true? (:clipped? r)))
+    (is (false? (:clipped? (frame/text (frame/prepare g opts) opts
+                                       {:max-width 7 :max-height 7 :ansi? false}))))))
+
+(deftest size-counts-border
+  (let [p (frame/prepare ["ab" "cd"] {})]
+    (is (= [2 2] (frame/size p {})))
+    (is (= [4 4] (frame/size p {:border true})))
+    (is (nil? (frame/size (frame/prepare #{} {}) {:border true})))))
 
 (deftest ansi-outside-and-reset
   (let [r (frame/text (frame/prepare ["."] {:layers [{:points #{[1 0]} :char \G :color :red}]})

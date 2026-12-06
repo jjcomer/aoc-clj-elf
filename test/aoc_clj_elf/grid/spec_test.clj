@@ -87,6 +87,15 @@
   (is (false? (spec/constant-form? '{:char my-fn})))
   (is (false? (spec/constant-form? '{:info (inc i)}))))
 
+(deftest border-option
+  (is (some? (spec/check-opts! {:border true})))
+  (is (some? (spec/check-opts! {:border false})))
+  (is (str/includes? (message {:border "yes"}) ":border: got \"yes\"")))
+
+(deftest fractional-colours
+  (is (some? (spec/check-opts! {:layers [{:points #{} :color [127.6 0 0]}]})))
+  (is (str/includes? (message {:layers [{:points #{} :color [256.4 0 0]}]}) "[256.4 0 0]")))
+
 (deftest gray-accepted
   (is (some? (spec/check-opts! {:layers [{:points #{} :color :gray}]}))))
 

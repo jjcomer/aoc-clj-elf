@@ -67,6 +67,30 @@
                           (grid/render ["a"] {:layers [{:points #{[0 0]} :color (constantly c)}]}))))
   (is (str/includes? (grid/render ["a"] {:color (constantly :gray)}) "\u001b[38;2;140;140;140m")))
 
+(deftest render-border
+  (is (= "┌──┐\n│ab│\n│cd│\n└──┘" (grid/render ["ab" "cd"] {:border true})))
+  (is (= "ab\ncd" (grid/render ["ab" "cd"] {})))
+  (is (= "ab\ncd" (grid/render ["ab" "cd"] {:border false}))))
+
+(deftest render-border-outside-point-beyond-border
+  ;; the outside point sits just right of the border; border rows have a
+  ;; space in that margin column
+  (is (= "┌─┐ \n│.│X\n└─┘ "
+         (grid/render ["."] {:border true :layers [{:points #{[1 0]} :char \X}]}))))
+
+(deftest render-border-margin-rows
+  ;; border gaps beside margin rows/columns are blank, outside cells shaded
+  (is (= " ░ X\n┌─┐ \n│.│░\n└─┘ "
+         (grid/render ["."] {:border true :layers [{:points #{[1 -1]} :char \X}]}))))
+
+(deftest render-border-ansi-grey
+  (let [s (grid/render ["."] {:border true :layers [{:points #{[1 0]} :char \X :color :red}]})]
+    (is (str/includes? s "\u001b[38;2;110;110;110m┌"))
+    (is (str/includes? s "\u001b[38;2;110;110;110m│"))))
+
+(deftest render-border-empty-grid
+  (is (= "X" (grid/render #{} {:border true :layers [{:points #{[0 0]} :char \X}]}))))
+
 (deftest render-lazy-seq-of-vectors
   (is (= "#.\n.#" (grid/render (map vec ["#." ".#"]) {}))))
 
@@ -132,7 +156,33 @@
 
 (deftest plain-mode-doesnt-wait
   (let [out (with-out-str (dotimes [_ 3] (show ["#"] {})))]
-    (is (= ["#" "step 1" "#" "step 2" "#" "step 3"] (str/split-lines out)))))
+    (is (= ["┌─┐" "│#│" "└─┘" "step 1" "┌─┐" "│#│" "└─┘" "step 2" "┌─┐" "│#│" "└─┘" "step 3"]
+           (str/split-lines out)))))
+
+(deftest show-plain-border-default-on
+  (is (= "┌─┐\n│#│\n└─┘\nstep 1\n" (with-out-str (show ["#"] {}))))
+  (is (= "#\nstep 2\n" (with-out-str (show ["#"] {:border false})))))
+
+(deftest show-interactive-border
+  (let [[t calls] (fake-term [])]
+    (with-out-str
+      (grid/with-session {:term t}
+        (show ["#"] {})
+        (show ["#"] {:border false})))
+    (is (= "┌─┐\n│#│\n└─┘\n" (frame-of (first (:writes @calls)))))
+    (is (= "#\n" (frame-of (second (:writes @calls)))))))
+
+(deftest typed-ahead-keys-each-count
+  (let [[t calls] (fake-term [\space \space])
+        t (queued-ready t)
+        left (atom nil)]
+    (with-out-str
+      (grid/with-session {:term t}
+        (show ["#"] {})
+        (reset! left (count @(::queue t)))
+        (show ["#"] {})))
+    (is (= 1 @left))
+    (is (= 2 (:reads @calls)))))
 
 (deftest plain-status-has-info-legend-and-dropped
   (let [out (with-out-str
@@ -220,7 +270,8 @@
     (is (false? (:active? @grid/session)))))
 
 (deftest plain-session-prints-no-count
-  (is (= "#\nstep 1\n" (with-out-str (grid/with-session {:term nil} (show ["#"] {}))))))
+  (is (= "┌─┐\n│#│\n└─┘\nstep 1\n"
+         (with-out-str (grid/with-session {:term nil} (show ["#"] {}))))))
 
 (deftest end-session-safe-any-time
   (is (= "" (with-out-str (grid/end-session!) (grid/end-session!)))))
@@ -245,8 +296,8 @@
       (grid/with-session {:term t}
         (show ["#"] {})
         (dotimes [i 12] (println "line" i))
-        (show big {})
-        (show small {})))
+        (show big {:border false})
+        (show small {:border false})))
     ;; the grid is sized first: 11 rows + status, no room for the tail
     (let [w (nth (:writes @calls) 1)
           rows (str/split-lines (frame-of w))
@@ -269,7 +320,7 @@
       (grid/with-session {:term t}
         (show ["#"] {})
         (println "hello")
-        (show g {})))
+        (show g {:border false})))
     (let [w (second (:writes @calls))]
       (is (= 11 (count (str/split-lines (frame-of w)))))
       (is (not (str/includes? w "clipped"))))))
@@ -314,7 +365,8 @@
     (with-out-str
       (grid/with-session {:term t}
         (show [(apply str (repeat 60 "."))] {})))
-    (is (= [40] (map count (str/split-lines (frame-of (first (:writes @calls)))))))))
+    ;; border rows included
+    (is (= [40 40 40] (map count (str/split-lines (frame-of (first (:writes @calls)))))))))
 
 (deftest literal-opts-checked-at-load
   (reset! debug/settings (assoc @debug/settings :enabled? true))
@@ -344,7 +396,8 @@
     (let [w (second (:writes @calls))
           lines (concat (str/split (frame-raw w) #"\n")
                         (str/split-lines (status-and-tail-raw w)))]
-      (is (= 3 (count lines)))
+      ;; 3 bordered frame rows, status, "out"
+      (is (= 5 (count lines)))
       ;; nothing stale: every line is erased before it is drawn
       (is (every? #(str/starts-with? % erase-line) lines)))))
 

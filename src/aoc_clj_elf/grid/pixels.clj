@@ -13,14 +13,17 @@
 
 (def ^:private outside [20 20 50])
 
+(def ^:private border [110 110 130])
+
 (def max-pixels
   "Most cells drawn as an image; bigger frames are drawn as text"
   4000000)
 
 (defn too-large?
-  "True when bounds `[x0 y0 x1 y1]` cover more than `max-pixels` cells"
-  [[x0 y0 x1 y1]]
-  (> (*' (inc (- x1 x0)) (inc (- y1 y0))) max-pixels))
+  "True when a frame of `[w h]` cells (see `frame/size`) is more than
+  `max-pixels` cells"
+  [[w h]]
+  (> (*' w h) max-pixels))
 
 (defn colour-of
   "Default [r g b] for a cell value"
@@ -33,11 +36,14 @@
 
 (defn rgb-bytes
   "One pixel per cell over the frame's bounds, row-major RGB. Overlay colours
-  win over the base colour (`:color` of `opts`, else `colour-of`)."
-  [{:keys [bounds grid-bounds cell overlay]} opts]
-  (let [[x0 y0 x1 y1] (or bounds [0 0 -1 -1])
-        w (max 0 (inc (- x1 x0)))
-        h (max 0 (inc (- y1 y0)))
+  win over the base colour (`:color` of `opts`, else `colour-of`). With
+  `:border` in `opts`, the grid is framed in a ring of border pixels."
+  [{:keys [grid-bounds cell overlay] :as prepared} opts]
+  (let [{:keys [cols rows]} (frame/layout prepared opts)
+        cols (vec cols)
+        rows (vec rows)
+        w (count cols)
+        h (count rows)
         [gx0 gy0 gx1 gy1] (or grid-bounds [1 1 0 0])
         color-fn (:color opts)
         out (byte-array (* w h 3))
@@ -45,20 +51,22 @@
                (aset-byte out i (unchecked-byte r))
                (aset-byte out (+ i 1) (unchecked-byte g))
                (aset-byte out (+ i 2) (unchecked-byte b)))]
-    (dotimes [row h]
-      (let [y (+ y0 row)]
-        (dotimes [col w]
-          (let [x (+ x0 col)
-                o (when (seq overlay) (get overlay [x y]))
+    (dotimes [r h]
+      (let [row (nth rows r)]
+        (dotimes [c w]
+          (let [p (frame/at prepared (nth cols c) row)
+                o (when (and (vector? p) (seq overlay)) (get overlay p))
                 colour (cond
                          o (or (some-> (:color o) frame/rgb)
                                (nth palette (mod (:layer o) (count palette))))
-                         (and (<= gx0 x gx1) (<= gy0 y gy1))
-                         (let [v (cell [x y])]
+                         (char? p) border
+                         (nil? p) outside
+                         (let [[x y] p] (and (<= gx0 x gx1) (<= gy0 y gy1)))
+                         (let [v (cell p)]
                            (or (some-> color-fn (apply [v]) frame/rgb)
                                (colour-of v)))
                          :else outside)]
-            (put! (* 3 (+ (* row w) col)) colour)))))
+            (put! (* 3 (+ (* r w) c)) colour)))))
     {:bytes out :width w :height h}))
 
 (defn fit
