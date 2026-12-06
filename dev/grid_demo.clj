@@ -38,7 +38,8 @@
     (loop [pos (start-of lab), dir [0 -1], visited #{}, i 0]
       (show lab {:layers [{:points visited :char \X :color :grey}
                           {:points #{pos} :char \^ :color :red :label "guard"}]
-                 :info {:step i :pos pos :dir dir}})
+                 :info {:step i :pos pos :dir dir}
+                 :delay-ms 100})
       (println "guard at" pos "facing" dir)
       (let [next-pos (mapv + pos dir)
             [x y] next-pos]
