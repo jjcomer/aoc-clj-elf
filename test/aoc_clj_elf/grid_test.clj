@@ -45,6 +45,17 @@
 (deftest ragged
   (is (= "ab  \nabcd" (grid/render ["ab" "abcd"] {}))))
 
+(deftest row-col-point-map-base
+  (is (= "bac" (grid/render {[0 0] \b [0 1] \a [0 2] \c} {:coords :row-col})))
+  ;; non-square, with a layer at [row 1, col 2]
+  (is (= "abc\nd X" (grid/render {[0 0] \a [0 1] \b [0 2] \c [1 0] \d}
+                                  {:coords :row-col
+                                   :layers [{:points #{[1 2]} :char \X}]})))
+  (is (= "# #" (grid/render #{[0 0] [0 2]} {:coords :row-col}))))
+
+(deftest render-lazy-seq-of-vectors
+  (is (= "#.\n.#" (grid/render (map vec ["#." ".#"]) {}))))
+
 ;; show and the session
 
 (defn- fake-term

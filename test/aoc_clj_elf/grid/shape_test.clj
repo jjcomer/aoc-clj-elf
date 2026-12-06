@@ -1,5 +1,6 @@
 (ns aoc-clj-elf.grid.shape-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is]]
             [aoc-clj-elf.grid.shape :as shape]))
 
 (deftest vector-of-vectors
@@ -68,3 +69,32 @@
 
 (deftest flip
   (is (= [2 1] (shape/flip [1 2]))))
+
+(deftest row-col-point-map-and-set
+  ;; [row col] keys: one row, three columns
+  (let [{:keys [bounds cell]} (shape/accessors {[0 0] \b [0 1] \a [0 2] \c}
+                                               {:coords :row-col})]
+    (is (= [0 0 2 0] bounds))
+    (is (= \a (cell [1 0]))))
+  (let [{:keys [bounds cell]} (shape/accessors #{[0 0] [0 2]} {:coords :row-col})]
+    (is (= [0 0 2 0] bounds))
+    (is (true? (cell [2 0])))
+    (is (nil? (cell [0 2])))))
+
+(deftest lazy-seq-of-vectors
+  (let [{:keys [bounds cell]} (shape/accessors (map vec ["#." ".#"]) {})]
+    (is (= [0 0 1 1] bounds))
+    (is (= \# (cell [1 1])))
+    (is (= \. (cell [1 0])))))
+
+(deftest non-point-keys-are-unknown-shape
+  (doseq [g [#{[[1 2] :up]} {[[1 2] :up] 1} #{:a} {"k" 1}]]
+    (let [e (try (shape/accessors g {}) nil
+                 (catch Exception e e))]
+      (is (= :aoc-clj-elf.grid/unknown-shape (:type (ex-data e))) (pr-str g))
+      (is (str/includes? (str (ex-message e)) "[x y]") (pr-str g)))))
+
+(deftest nil-grid-message
+  (let [e (try (shape/accessors nil {}) nil (catch Exception e e))]
+    (is (= "grid/show doesn't know how to read nil. Pass :bounds and :cell in the options."
+           (ex-message e)))))
