@@ -53,6 +53,20 @@
                                    :layers [{:points #{[1 2]} :char \X}]})))
   (is (= "# #" (grid/render #{[0 0] [0 2]} {:coords :row-col}))))
 
+(deftest render-layer-options-forgiving
+  (is (= ".." (grid/render [".."] {:layers [{:points nil :char \X}]})))
+  (is (= "X." (grid/render [".."] {:layers (for [p [[0 0]]] {:points #{p} :char \X})})))
+  (is (= ".X" (grid/render [".."] {:layers [(when false {:points #{[0 0]}})
+                                            {:points #{[1 0]} :char \X}]}))))
+
+(deftest unknown-colour-from-fn-throws
+  (doseq [c ["red" :purple]]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #":orange"
+                          (grid/render ["a"] {:color (constantly c)})))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #":orange"
+                          (grid/render ["a"] {:layers [{:points #{[0 0]} :color (constantly c)}]}))))
+  (is (str/includes? (grid/render ["a"] {:color (constantly :gray)}) "\u001b[38;2;140;140;140m")))
+
 (deftest render-lazy-seq-of-vectors
   (is (= "#.\n.#" (grid/render (map vec ["#." ".#"]) {}))))
 

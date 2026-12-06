@@ -86,3 +86,19 @@
   (is (true? (spec/constant-form? '{:mode :pixels :layers [{:points #{[1 2]} :color [1 2 3]}]})))
   (is (false? (spec/constant-form? '{:char my-fn})))
   (is (false? (spec/constant-form? '{:info (inc i)}))))
+
+(deftest gray-accepted
+  (is (some? (spec/check-opts! {:layers [{:points #{} :color :gray}]}))))
+
+(deftest nil-points-allowed
+  (is (some? (spec/check-opts! {:layers [{:points nil :char \X}]}))))
+
+(deftest layers-any-sequence-nil-entries-skipped
+  (doseq [layers [(list {:points #{}})
+                  (for [i (range 2)] {:points #{[i 0]}})
+                  [nil {:points #{}}]
+                  [(when false {:points #{}})]]]
+    (is (some? (spec/check-opts! {:layers layers})) (pr-str layers)))
+  (is (str/includes? (message {:layers [nil {:points #{} :colr 1}]}) ":layers 1 :colr"))
+  (is (str/includes? (message {:layers (list {:points #{} :color "red"})}) ":layers 0 :color"))
+  (is (str/includes? (message {:layers {:points #{}}}) "sequence")))

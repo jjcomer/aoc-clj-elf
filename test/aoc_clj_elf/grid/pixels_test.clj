@@ -100,3 +100,31 @@
       (is (str/includes? w "c=46,r=23"))
       (is (str/includes? w (str "\u001b[" (inc r) ";1H" "step 1")))
       (is (str/ends-with? w (str term/clear-below term/sync-end))))))
+
+(deftest pixel-colour-fn-must-be-valid
+  (let [opts {:color (constantly :purple)}]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #":purple"
+                          (pixels/rgb-bytes (frame/prepare ["#"] opts) opts))))
+  (let [opts {:layers [{:points #{[0 0]} :color (constantly "red")}]}]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"\"red\""
+                          (pixels/rgb-bytes (frame/prepare ["#"] opts) opts))))
+  (let [opts {:color (constantly :gray)}
+        {:keys [bytes]} (pixels/rgb-bytes (frame/prepare ["#"] opts) opts)]
+    (is (= [140 140 140] (ubytes bytes)))))
+
+(deftest too-large-for-pixels-falls-back-to-text
+  (let [writes (atom [])
+        t {:write #(swap! writes conj %) :read-key (constantly \space)
+           :key-ready? (constantly false) :size (constantly [80 24])
+           :enter! (constantly nil) :leave! (constantly nil)}]
+    (try
+      (swap! grid/session assoc :term t)
+      (with-out-str (grid/show* #{} {:mode :pixels
+                                     :bounds (constantly [0 0 99999 99999])}))
+      (finally
+        (with-out-str (grid/end-session!))
+        (swap! grid/session assoc :term nil)))
+    (let [w (first @writes)]
+      (is (some? w))
+      (is (not (str/includes? (str w) "\u001b_G")))
+      (is (str/includes? (str w) "step 1  (too large for pixels)")))))

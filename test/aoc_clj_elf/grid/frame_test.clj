@@ -59,3 +59,22 @@
 (deftest collection-layer-default-char
   (is (= \* (get-in (frame/prepare ["."] {:layers [{:points #{[0 0]}}]})
                     [:overlay [0 0] :char]))))
+
+(deftest gray-is-grey
+  (is (= (frame/rgb :grey) (frame/rgb :gray))))
+
+(deftest bad-colour-throws
+  (doseq [c ["red" :purple [1 2] [300 0 0] 5]]
+    (let [e (try (frame/rgb c) nil (catch Exception e e))]
+      (is (some? e) (pr-str c))
+      (is (str/includes? (str (ex-message e)) (pr-str c)) (pr-str c))
+      (is (str/includes? (str (ex-message e)) ":orange") (pr-str c)))))
+
+(deftest char-fns-coerced
+  (let [line (fn [g opts] (:text (frame/text (frame/prepare g opts) opts
+                                             {:max-width 99 :max-height 99 :ansi? false})))]
+    (is (= "#" (line ["a"] {:char (constantly true)})))
+    (is (= "1" (line ["a"] {:char (constantly 12)})))
+    (is (= "a" (line ["x"] {:char (constantly "abc")})))
+    (is (= "4" (line ["."] {:layers [{:points #{[0 0]} :char (fn [_] 42)}]})))
+    (is (= "u" (line ["."] {:layers [{:points #{[0 0]} :char (fn [_] "up")}]})))))

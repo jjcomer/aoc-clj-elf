@@ -4,7 +4,7 @@
             [clojure.string :as str]))
 
 (def colour-names
-  #{:red :green :yellow :blue :magenta :cyan :white :grey :black :orange})
+  #{:red :green :yellow :blue :magenta :cyan :white :grey :gray :black :orange})
 
 (def ^:private opt-keys
   #{:bounds :cell :char :color :coords :mode :info :delay-ms :layers})
@@ -25,7 +25,7 @@
 (s/def :opts/mode #{:chars :pixels})
 (s/def :opts/info any?)
 (s/def :opts/delay-ms nat-int?)
-(s/def :opts/layers (s/coll-of ::layer :kind vector?))
+(s/def :opts/layers (s/coll-of (s/nilable ::layer) :kind sequential?))
 
 (s/def :layer/char (s/or :char char? :string string? :fn fn?))
 (s/def :layer/label string?)
@@ -36,7 +36,7 @@
                                :opts/layers]))
 
 (def ^:private colour-text
-  "a colour: one of :red :green :yellow :blue :magenta :cyan :white :grey :black :orange, or [r g b] with ints 0-255")
+  "a colour: one of :red :green :yellow :blue :magenta :cyan :white :grey (or :gray) :black :orange, or [r g b] with ints 0-255")
 
 (defn- expected [in]
   (let [layer? (some number? in)
@@ -50,9 +50,9 @@
       :coords "one of :xy, :row-col"
       :mode "one of :chars, :pixels"
       :delay-ms "a non-negative integer"
-      :layers "a vector of layer maps"
+      :layers "a sequence of layer maps (nil entries are skipped)"
       :points "a point [x y] (two ints)"
-      :points-coll "a collection of points [x y] (two ints), or a map of [x y] to value"
+      :points-coll "a collection of points [x y] (two ints), a map of [x y] to value, or nil"
       :label "a string"
       "a valid value")))
 
@@ -72,9 +72,11 @@
 
 (defn- points-problems [points in]
   (cond
+    (nil? points) nil
+
     (not (coll? points))
     [{:path in :message (str "got " (show points) ", expected a collection of points "
-                             "[x y] (two ints), or a map of [x y] to value")}]
+                             "[x y] (two ints), a map of [x y] to value, or nil")}]
 
     :else
     (let [items (if (map? points) (keys points) points)
@@ -86,8 +88,13 @@
          [{:path in :message (str "... and " (- (count bad) max-bad-points) " more bad points")}])))))
 
 (defn- layer-problems [i layer]
-  (if-not (map? layer)
+  (cond
+    (nil? layer) nil
+
+    (not (map? layer))
     [{:path [:layers i] :message (str "got " (show layer) ", expected a layer map")}]
+
+    :else
     (concat
      (when (contains? layer :points)
        (points-problems (:points layer) [:layers i :points]))
@@ -103,14 +110,14 @@
     [{:path [] :message (str "must be a map, got " (pr-str opts))}]
     (let [layers (:layers opts)
           unknown (concat (unknown-keys opts opt-keys [])
-                          (when (vector? layers)
+                          (when (sequential? layers)
                             (apply concat
                                    (map-indexed
                                     (fn [i l]
                                       (when (map? l)
                                         (unknown-keys l layer-keys [:layers i])))
                                     layers))))
-          layer-ps (when (vector? layers)
+          layer-ps (when (sequential? layers)
                      (apply concat (map-indexed layer-problems layers)))
           explained (->> (:clojure.spec.alpha/problems (s/explain-data ::opts opts))
                          (remove (fn [{:keys [in]}] (some number? in)))

@@ -112,10 +112,11 @@
     (if (or (char? c) (string? c)) (str c " " label) label)))
 
 (defn- status-line
-  [step opts {:keys [interactive? clipped? dropped width]}]
+  [step opts {:keys [interactive? clipped? too-large? dropped width]}]
   ;; notes come before info and legend so they survive the cut to width
   (let [s (str "step " step
-               (when clipped? "  (clipped: try :mode :pixels)")
+               (when too-large? "  (too large for pixels)")
+               (when (and clipped? (not too-large?)) "  (clipped: try :mode :pixels)")
                (when (pos? dropped) (str "  (" dropped " points off screen)"))
                (when (contains? opts :info)
                  (str " · " (one-line (pr-str (:info opts)))))
@@ -189,12 +190,15 @@
         tail (tail-lines captured (min max-tail (max 0 (- rows 2))) cols)
         avail-rows (max 1 (- rows 1 (count tail)))
         prepared (frame/prepare grid opts)
+        too-large? (and (= :pixels (:mode opts)) (:bounds prepared)
+                        (pixels/too-large? (:bounds prepared)))
         status (fn [clipped?]
                  (status-line step opts {:interactive? true :clipped? clipped?
+                                         :too-large? too-large?
                                          :dropped (:dropped prepared) :width cols}))
         tail-str (apply str (map #(str "\n" % erase-line) tail))]
     (if-let [{img :text img-rows :rows}
-             (when (= :pixels (:mode opts))
+             (when (and (= :pixels (:mode opts)) (not too-large?))
                (pixel-frame prepared opts cols avail-rows))]
       ;; the image doesn't move the cursor: put it under the image by hand
       (str term/sync-start term/home img

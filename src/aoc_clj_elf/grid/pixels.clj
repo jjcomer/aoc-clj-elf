@@ -13,6 +13,15 @@
 
 (def ^:private outside [20 20 50])
 
+(def max-pixels
+  "Most cells drawn as an image; bigger frames are drawn as text"
+  4000000)
+
+(defn too-large?
+  "True when bounds `[x0 y0 x1 y1]` cover more than `max-pixels` cells"
+  [[x0 y0 x1 y1]]
+  (> (*' (inc (- x1 x0)) (inc (- y1 y0))) max-pixels))
+
 (defn colour-of
   "Default [r g b] for a cell value"
   [v]

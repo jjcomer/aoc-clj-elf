@@ -21,15 +21,24 @@
    :cyan [80 210 220]
    :white [240 240 240]
    :grey [140 140 140]
+   :gray [140 140 140]
    :black [10 10 10]
    :orange [245 150 50]})
 
 (def ^:private outside-bg [40 40 40])
 
+(defn- rgb-vector? [c]
+  (and (vector? c) (= 3 (count c)) (every? #(and (int? %) (<= 0 % 255)) c)))
+
 (defn rgb
-  "[r g b] for a named colour or an [r g b] vector"
+  "[r g b] for a named colour or an [r g b] vector. Throws for anything else."
   [colour]
-  (if (vector? colour) colour (get colours colour)))
+  (or (get colours colour)
+      (when (rgb-vector? colour) colour)
+      (throw (ex-info (str "Unknown colour " (pr-str colour) ": expected one of "
+                           ":red :green :yellow :blue :magenta :cyan :white "
+                           ":grey (or :gray) :black :orange, or [r g b] with ints 0-255")
+                      {:type :aoc-clj-elf.grid/unknown-colour :colour colour}))))
 
 (defn default-char
   "The character a cell value is drawn with by default"
@@ -42,8 +51,10 @@
     (and (integer? v) (<= 0 v 9)) (char (+ 48 v))
     :else (let [s (str v)] (if (empty? s) \space (first s)))))
 
-(defn- ->char [c]
-  (if (string? c) (default-char c) c))
+(defn- ->char
+  "A `:char` fn's result as one character"
+  [c]
+  (if (char? c) c (default-char c)))
 
 (defn- layer-entries
   "Seq of [point value] for a layer's :points, in internal form"
@@ -76,7 +87,7 @@
   (let [{:keys [bounds cell]} (shape/accessors grid opts)
         flip? (= :row-col (:coords opts))
         entries (vec (map-indexed (fn [i l] [i l (layer-entries l flip?)])
-                                  (:layers opts)))
+                                  (remove nil? (:layers opts))))
         limit-box (if bounds
                     (let [[x0 y0 x1 y1] bounds]
                       [(- x0 max-margin) (- y0 max-margin)
