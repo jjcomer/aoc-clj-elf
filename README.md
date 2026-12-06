@@ -213,6 +213,72 @@ $ bb aoc solve --debug
 
 New solution files already require `dbg`. For solutions created before 0.4.0, add `[aoc-clj-elf.debug :refer [dbg]]` to the `ns` form's `:require`.
 
+### Grids
+
+Many puzzles are grids. `grid/show` draws one and, under `--debug`, waits for a key so you can step through a loop one frame at a time. Like `dbg` it returns its first argument, so it can sit at the end of a loop body or in a pipeline. Without `--debug` it is removed when your solution is loaded.
+
+A vector of rows (strings or vectors) works as it is. Points are `[x y]`, where x is the column and y the row, counting from the top-left:
+
+```clojure
+(require '[aoc-clj-elf.grid :as grid]
+         '[clojure.string :as str])
+
+(grid/show (str/split-lines input) {})
+```
+
+A map of point to value, or a set of points, works too. For other shapes give `:bounds` (`(fn [g] [min-x min-y max-x max-y])`) and `:cell` (`(fn [g [x y]] value)`).
+
+Show what moves with `:layers`, drawn over the grid in order (later layers win). `:layers` may be any sequence (a vector, a list, the result of `for`), and `nil` entries are skipped, so `(when seen? {...})` works. A layer takes `:points` (a collection, a map of point to value, or `nil` for none), `:char`, `:color` and an optional `:label` for the legend. `:info` is printed in the status line:
+
+```clojure
+(loop [pos start, dir [0 -1], visited #{}, i 0]
+  (grid/show grid {:layers [{:points visited :char \X :color :grey}
+                            {:points #{pos} :char \^ :color :red :label "guard"}]
+                   :info {:step i :dir dir}})
+  ...)
+```
+
+Options:
+
+* `:coords :row-col` reads points, `:cell` and `:bounds` as `[row col]`
+* `:char` and `:color` (functions of the cell value) style the base grid. Colours are `:red :green :yellow :blue :magenta :cyan :white :grey` (or `:gray`) `:black :orange` or `[r g b]` (numbers 0-255, rounded); a `:color` function returning anything else is an error naming the value
+* `:mode :pixels` draws an image, one pixel per cell, scaled to fit the terminal: use it for grids that don't fit as characters. `:char` is ignored; colours come from `:color` and the layers
+* `:border` boxes the grid in grey `┌─┐│└┘` (a ring of grey pixels in pixel mode) so you can see where it ends; layer points outside the grid are drawn beyond the box. On by default in `show`, off by default in `render`; `:border false` turns it off, `:border true` turns it on:
+
+  ```clojure
+  (grid/render ["ab" "cd"] {:border true})
+  ;; ┌──┐
+  ;; │ab│
+  ;; │cd│
+  ;; └──┘
+  ```
+* `:delay-ms` slows down continue mode
+* Mistakes in the options are reported with a message naming the key; literal options are checked when the solution loads
+
+Stepping needs `bb aoc solve --debug` or `bb aoc test --debug` in a terminal that supports the Kitty graphics protocol, such as Ghostty (1.4+) or a terminal running inside it. The grid takes over the screen and the status line shows the step, any notes, `:info`, the legend and the keys:
+
+* space or enter: next step
+* `c`: continue without waiting; any key goes back to stepping
+* `q`: stop showing for the rest of the part (the screen is restored straight away)
+
+While the grid is up, everything your solution prints is captured. The last 10 lines appear under the status line. When the part ends the screen is restored (also on an error or Ctrl-C), all captured output is printed, then `Grid: N steps shown`.
+
+Without `--debug`, `show` is removed entirely. In a REPL (where it is on by default, like `dbg`), or with `--debug` but no terminal (piped output), it prints each frame as plain text without waiting. The `Grid: N steps shown` line only appears in terminal sessions. `grid/render` always returns the grid as a string, so you can `println` a final state or use it in a test:
+
+```clojure
+(grid/render ["#.#" "..."] {:layers [{:points #{[1 1]} :char \@}]})
+```
+
+Things to know:
+
+* Layer points outside the grid widen the drawing area by up to 10 cells and are shaded, so a walk off the edge is visible. Points further out are left off and counted as "off screen" in the status line
+* A grid with no bounds of its own (only layer points) shows up to 2000 x 2000 cells of them
+* In character mode a grid bigger than the terminal is cut off and the status line says `clipped`; switch to `:mode :pixels`
+
+To see it, run `bb grid-demo` in this repo: a guard walking a small map, then a flood fill in pixel mode.
+
+New solution files already require `grid`. For solutions created before 0.5.0, add `[aoc-clj-elf.grid :as grid]` to the `ns` form's `:require`.
+
 ### Adding Dependencies
 
 If your solutions need any additional dependencies you can add them to the `:deps` map within the `bb.edn`. They will be pulled automatically on the next run.
@@ -242,6 +308,15 @@ To change the generated solution files, put a `solution.template` file in the ro
 Run the library's tests with `bb test`.
 
 ## Changelog
+
+### 0.5.0
+* New `grid/show` macro for watching grids: draw a grid with layers (the guard, visited cells, ...) and step through a loop with the keyboard under `bb aoc solve --debug` / `bb aoc test --debug`. Needs Ghostty or a terminal inside it. Without `--debug` the calls are removed when the solution loads
+* `:mode :pixels` draws big grids as an image
+* `show` draws a border around the grid (`:border false` to turn it off; `:border true` adds it to `render`)
+* Output printed while a grid is on screen is captured and shown under it, then printed in full afterwards
+* `grid/render` returns a grid as a string
+* New solution files require `grid`
+* `bb grid-demo` in this repo shows it off
 
 ### 0.4.0
 * New `dbg` macro for debugging solutions, enabled with `bb aoc solve --debug` / `bb aoc test --debug`. Without `--debug` the calls are removed when the solution loads, so they cost nothing

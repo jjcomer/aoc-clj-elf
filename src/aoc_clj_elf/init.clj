@@ -5,7 +5,7 @@
 
 (def version
   "This library's version. Keep in sync with project.clj (a test checks this)."
-  "0.4.0")
+  "0.5.0")
 
 (def aoc-task
   "The single bb task a project needs"

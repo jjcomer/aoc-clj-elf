@@ -1,6 +1,7 @@
 (ns y__YEAR__.d__DAY__
   (:require [clojure.test :as t :refer [deftest]]
-            [aoc-clj-elf.debug :refer [dbg]]))
+            [aoc-clj-elf.debug :refer [dbg]]
+            [aoc-clj-elf.grid :as grid]))
 
 ;; PROBLEM LINK https://adventofcode.com/__YEAR__/day/__DAY__
 
